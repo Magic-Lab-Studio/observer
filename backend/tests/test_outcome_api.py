@@ -90,7 +90,8 @@ async def test_alert_stays_quiet_on_an_abstention_without_evidence(client):
             span["attributes"]["retrieval.passages"] = 0
             span["attributes"]["retrieval.sources"] = []
     await _ingest(client, spans)
-    row = (await client.get(f"/v1/agent/turns?project_id={PROJECT}&outcome=abstained")).json()["items"][0]
+    listing = await client.get(f"/v1/agent/turns?project_id={PROJECT}&outcome=abstained")
+    row = listing.json()["items"][0]
     assert row["trace_id"] == tid and row["abstained_with_evidence"] is False
     rule = {"name": "abstained with evidence", "metric": "abstained_with_evidence_rate",
             "threshold": 0, "min_samples": 1, "window_minutes": 60, "project_id": PROJECT}
