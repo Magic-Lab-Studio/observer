@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.case_check import aggregate_repetitions, compare_results
 from app.cost import model_of
-from app.cost_outcomes import MAX_TRACES, _hours, load_config, owned_rate
+from app.cost_outcomes import MAX_TRACES, load_config, owned_cost
 from app.models import Span, Trace
 from app.models.datasets import Dataset
 from app.models.runs import DatasetRun, RunResult
@@ -129,11 +129,11 @@ async def rework(
 
 def span_cost(span: Any, cfg: Any) -> float | None:
     """What a span cost: its price, or a local call's duration at the project's hourly rate."""
-    if span.cost_usd is not None:
-        return float(span.cost_usd)
     attrs = span.attributes if isinstance(span.attributes, dict) else None
-    rate = owned_rate(span, model_of(attrs), cfg)
-    return rate * _hours(span) if rate is not None else None
+    machine = owned_cost(span, model_of(attrs), cfg)
+    if machine is not None:
+        return machine
+    return float(span.cost_usd) if span.cost_usd is not None else None
 
 
 async def summary(

@@ -152,3 +152,25 @@ async def test_a_first_run_at_a_commit_has_nothing_to_compare_with(client, db_se
     await client.post("/v1/vcs/events", json=body)
     rework = (await client.get("/v1/costs/changes", params={"project_id": "shop"})).json()["rework"]
     assert rework["changes"][0]["compared"] == 0 and rework["regressed_cases"] == 0
+
+
+def test_span_cost_counts_machine_time_of_a_local_call_priced_at_zero():
+    """A local call stored at 0 USD (token usage, local provider) still costs its hours."""
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.cost_outcomes import CostConfig
+    from app.vcs_costs import span_cost
+
+    start = datetime(2026, 12, 9, 10, 0, 0)
+    local = SimpleNamespace(
+        cost_usd=0.0, start_time=start, end_time=start + timedelta(seconds=72),
+        attributes={"gen_ai.request.model": "llama3.2:3b", "gen_ai.system": "ollama"},
+    )
+    cfg = CostConfig(hourly_usd={"local": 0.5})
+    assert span_cost(local, cfg) == pytest.approx(0.01)
+    assert span_cost(local, CostConfig()) == 0.0
+    paid = SimpleNamespace(cost_usd=0.02, start_time=start, end_time=start,
+                           attributes={"gen_ai.request.model": "llama3.2:3b",
+                                       "gen_ai.system": "ollama"})
+    assert span_cost(paid, cfg) == 0.02

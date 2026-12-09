@@ -256,6 +256,26 @@ async def test_each_repetition_replays_the_conversation_in_order_with_its_own_id
 
 
 @pytest.mark.anyio
+async def test_two_session_files_with_the_same_name_never_share_a_conversation(tmp_path):
+    paths = []
+    for folder, text in (("a", "uno"), ("b", "dos")):
+        (tmp_path / folder).mkdir()
+        path = tmp_path / folder / "session.jsonl"
+        path.write_text(json.dumps({"role": "user", "content": text}) + "\n", encoding="utf-8")
+        paths.append(str(path))
+    seen: list = []
+    code, _ = await run(
+        Config(cases_path="", sessions=paths, endpoint="http://agent/turn",
+               trace_field="meta.trace", out_path=str(tmp_path / "r.json")),
+        transport=_agent(["a", "b"], seen),
+    )
+    assert code == 0
+    assert sorted((s["conversation"], s["input"]) for s in seen) == [
+        ("session-2:0", "dos"), ("session:0", "uno"),
+    ]
+
+
+@pytest.mark.anyio
 async def test_recording_a_session_needs_a_trace_for_every_turn(tmp_path):
     path = _session(
         tmp_path,

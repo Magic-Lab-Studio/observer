@@ -14,12 +14,13 @@ reads; ``--record`` also reports them as a run, so each case shows as ``pass``, 
 
 Real sessions (``--session FILE.jsonl``, repeatable, instead of ``--cases``): every user turn of a
 conversation log is a case, and the conversation is replayed in order, turn by turn, once per
-repetition. Each body then also carries ``conversation`` (``<file stem>:<repetition>``) and ``turn``
-so the agent keeps the context between turns, and different repetitions never share it. A line is a
-user turn when it has ``role`` ``user``/``human`` and a ``content`` or ``text``, or an ``input``;
-other lines are skipped. A turn names its case by the trace it produced (``--session-trace-field``,
-default ``trace_id``, also read from ``metadata``); without one it is ``<stem>#<n>``, which can be
-written with ``--out`` but not recorded (Observer matches cases by dataset item or source trace).
+repetition. Each body then also carries ``conversation`` (``<file stem>:<repetition>``, with ``-2``,
+``-3`` when two files share a stem) and ``turn`` so the agent keeps the context between turns, and
+different repetitions never share it. A line is a user turn when it has ``role`` ``user``/``human``
+and a ``content`` or ``text``, or an ``input``; other lines are skipped. A turn names its case by
+the trace it produced (``--session-trace-field``, default ``trace_id``, also read from
+``metadata``); without one it is ``<stem>#<n>``, which can be written with ``--out`` but not
+recorded (Observer matches cases by dataset item or source trace).
 
 Exit codes: ``0`` every call returned a trace; ``1`` some calls failed (the rest are written and
 recorded); ``2`` nothing could be run (bad arguments, unreadable cases, no call returned a trace,
@@ -113,13 +114,30 @@ def load_cases(path: str) -> tuple[list[Case], str]:
 _USER_ROLES = {"user", "human"}
 
 
-def load_session(path: str, trace_field: str = "trace_id") -> list[Case]:
-    """The user turns of a JSONL conversation log, in order."""
+def session_names(paths: list[str]) -> list[str]:
+    """One distinct name per session file: its stem, with ``-2``, ``-3``... when stems repeat.
+
+    The name is the conversation id the agent sees, so two files called ``session.jsonl`` in
+    different folders must not share it (the agent would mix their context)."""
+    names: list[str] = []
+    for path in paths:
+        stem, name, n = Path(path).stem, Path(path).stem, 1
+        while name in names:
+            n += 1
+            name = f"{stem}-{n}"
+        names.append(name)
+    return names
+
+
+def load_session(
+    path: str, trace_field: str = "trace_id", name: str | None = None
+) -> list[Case]:
+    """The user turns of a JSONL conversation log, in order (``name`` defaults to the stem)."""
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         raise ReplayError(f"cannot read --session: {exc}") from exc
-    stem, cases = Path(path).stem, []
+    stem, cases = name or Path(path).stem, []
     for line in lines:
         line = line.strip()
         if not line:
@@ -213,7 +231,8 @@ async def replay(
     ) as client:
         if config.sessions:
             sessions = [
-                (Path(p).stem, load_session(p, config.session_trace_field)) for p in config.sessions
+                (name, load_session(p, config.session_trace_field, name))
+                for p, name in zip(config.sessions, session_names(config.sessions), strict=True)
             ]
 
             async def conversation(stem: str, turns: list[Case], n: int) -> list[dict[str, Any]]:
