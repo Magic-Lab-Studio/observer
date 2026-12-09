@@ -280,7 +280,7 @@ a broken one.
   with its own `conversation` id and `turn` so the agent keeps the context and repetitions never share
   it. A turn that names the trace it produced (`--session-trace-field`, also read from `metadata`) can
   be recorded against a dataset built from those traces; one without is written with `--out` but
-  `--record` refuses it by name. **Not built:** the bed's planted unstable case.
+  `--record` refuses it by name. **Built (2026-12-09):** the bed's planted unstable case (`run_bed.py --check 12`: five repetitions, right 3 of 5, Observer must report `unstable` with distribution 3/2).
 
 ## Step 13: cost per outcome, not per token
 

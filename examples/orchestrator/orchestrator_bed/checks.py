@@ -133,7 +133,46 @@ async def check_funnel(api: Any, episodes: list[Episode], project: str, run: str
     return out
 
 
+UNSTABLE_EXPECT = {"health": {"no_error": True}}
+UNSTABLE_DISTRIBUTION = {"pass": 3, "fail": 2, "unknown": 0}
+
+
+async def check_repetitions(api: Any, episodes: list[Episode], project: str,
+                            run: str) -> list[Result]:
+    """Step 12: a case right three times out of five is reported ``unstable`` with its distribution.
+
+    The planted repetitions are sent the way ``observer-replay`` records a run: one dataset item
+    (its source trace is repetition 0) and one run of five rows, each row a repetition's trace.
+    The replay tool itself is tested in backend/tests/test_replay.py."""
+    reps = sorted((e for e in episodes if e.key.startswith("unstable_rep")), key=lambda e: e.key)
+    if not reps:
+        return []
+    tids = [trace_id(project, run, e) for e in reps]
+    ds = await api.post("/v1/datasets", json={"name": f"bed {project} {run} repetitions"})
+    if ds.status_code != 200:
+        return [(f"{project}: repetitions dataset created", False, ds.text[:200])]
+    ds_id = ds.json()["id"]
+    item = await api.post(f"/v1/datasets/{ds_id}/items",
+                          json={"trace_id": tids[0], "expect": UNSTABLE_EXPECT})
+    item_id = item.json().get("id") if item.status_code == 200 else None
+    if item_id is None:
+        return [(f"{project}: repetitions item created", False, item.text[:200])]
+    rows = [{"item_id": item_id, "trace_id": tid, "repetition": n} for n, tid in enumerate(tids)]
+    sent = await api.post(f"/v1/datasets/{ds_id}/runs", json={
+        "name": f"bed {run}", "version": {"commit": None, "model": None, "config": {}},
+        "results": rows})
+    body = sent.json() if sent.status_code == 200 else {}
+    summary = body.get("summary") or {}
+    cases = body.get("cases") or []
+    distribution = cases[0].get("distribution") if len(cases) == 1 else None
+    ok = (summary.get("unstable") == 1 and summary.get("pass") == 0
+          and summary.get("fail") == 0 and distribution == UNSTABLE_DISTRIBUTION)
+    return [(f"{project}: a case right 3 of 5 times is unstable, 3/2", ok,
+             f"{sent.status_code} {summary} {distribution}")]
+
+
 CHECKS: dict[str, Callable[..., Awaitable[list[Result]]]] = {"9": check_groundedness,
                                                               "10": check_outcomes,
                                                               "11": check_structure,
+                                                              "12": check_repetitions,
                                                               "14": check_funnel}
