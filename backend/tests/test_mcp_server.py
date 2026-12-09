@@ -322,7 +322,7 @@ async def test_denials_and_decisions_are_readable_single_line_and_contract_only(
 
 
 @pytest.mark.anyio
-async def test_a_stopped_turn_is_not_a_failed_trace_and_a_failure_says_its_cause(client, db_session):
+async def test_a_stopped_turn_is_not_a_failed_trace_and_a_failure_says_why(client, db_session):
     # step 15: a turn the user stopped (its trace status is error) is not listed as failed;
     # a real failure says why it failed
     stopped = await _trace(db_session, status="error")
