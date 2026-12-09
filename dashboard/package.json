@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node scripts/check-node.mjs && node --experimental-strip-types --test tests/*.test.mjs",
+    "test": "node --experimental-strip-types scripts/check-node.mjs && node --experimental-strip-types --test tests/*.test.mjs",
     "lint": "eslint src --ext .ts,.tsx",
     "e2e": "playwright test"
   },
