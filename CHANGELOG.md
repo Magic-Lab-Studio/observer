@@ -10,6 +10,19 @@ them under `app/_migrations`, and a new command, `observer-migrate`, runs them w
 `alembic.ini` (`--database-url`, `--current`, `--sql`; `DATABASE_URL` as before). A checkout keeps
 working with `alembic upgrade head` in `backend/`.
 
+### Meta models
+- Added: Muse Spark (Meta Model API) as an LLM judge provider, `OBSERVATORY_JUDGE_PROVIDER=meta`,
+  with `reasoning_effort` `minimal` by default; an answer lost to reasoning is `judge_truncated`.
+- Added: Muse Spark prices (standard and contributor) from Meta's price page.
+- Fixed (Python SDK): calls made with the OpenAI client to the Meta Model API or to Ollama are
+  attributed to `meta` / `ollama` (from the base URL), not to `openai`; `server.address` is set.
+- Fixed: a call to a local provider (Ollama) costs 0 whatever the model is called.
+- Added: `examples/meta/compare.py` and [docs/meta.md](docs/meta.md).
+- Fixed: `POST /v1/evaluations/run` passed no span input or output to the judge, so quality and
+  instruction following were graded on empty text.
+- Fixed: cases and runs score a trace with its own rubric (Manitos turns or the generic agent rubric);
+  a run's version names every rubric it used.
+
 ## 0.3.0 — 2026-11-07
 
 First release since 0.2.0. It brings agent outcomes (how each turn ended and why), groundedness

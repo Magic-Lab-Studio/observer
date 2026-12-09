@@ -133,7 +133,7 @@ async def test_waste_share_alert_stays_closed_under_its_threshold(client, db_ses
     assert result.evaluated >= 1 and result.opened == 0  # 0.345 is under 0.5
 
 
-async def _owned_turn(client, project):
+async def _owned_turn(client, project, tokens=False):
     """One answered turn: a paid call (0.010) and two local calls of 36 s each, with no cost."""
     tid, root = str(uuid.uuid4()), str(uuid.uuid4())
     now = time.time() - 600
@@ -143,7 +143,8 @@ async def _owned_turn(client, project):
                 "span_type": "llm", "start_time": now + start, "end_time": now + start + 36,
                 "status": "ok", "attributes": {"gen_ai.request.model": "llama3.2:3b",
                                                "gen_ai.system": "ollama",
-                                               "gen_ai.response.finish_reasons": ["stop"]}}
+                                               "gen_ai.response.finish_reasons": ["stop"]},
+                **({"tokens_input": 120, "tokens_output": 40} if tokens else {})}
     spans = [_llm(tid, root, 0.010, user="u1"), local(1), local(40),
              {"id": root, "trace_id": tid, "parent_id": None, "name": "agent",
               "span_type": "generic", "start_time": now, "end_time": now + 80, "status": "ok",
@@ -169,6 +170,19 @@ async def test_local_with_hourly_cost_not_free(client):
     spans = (await client.get(f"/v1/traces/{tid}/spans")).json()
     assert all(sp["cost_usd"] is None for sp in spans if sp["name"] == "chat"
                and (sp.get("attributes") or {}).get("gen_ai.system") == "ollama")
+
+
+@pytest.mark.anyio
+async def test_local_call_with_tokens_still_costs_its_machine_time(client):
+    """An Ollama call with token usage is stored at 0 USD; the hourly rate must still apply."""
+    tid = await _owned_turn(client, "own-tok", tokens=True)
+    spans = (await client.get(f"/v1/traces/{tid}/spans")).json()
+    assert {sp["cost_usd"] for sp in spans
+            if (sp.get("attributes") or {}).get("gen_ai.system") == "ollama"} == {0.0}
+    put = await client.put("/v1/projects/own-tok/config/cost", json={"hourly_usd": {"local": 0.5}})
+    assert put.status_code == 200, put.text
+    s = (await client.get("/v1/costs/summary?project_id=own-tok&hours=1")).json()
+    assert s["owned_usd"] == pytest.approx(0.01) and s["paid_usd"] == pytest.approx(0.010)
 
 
 @pytest.mark.anyio

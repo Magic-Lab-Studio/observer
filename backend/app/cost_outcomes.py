@@ -104,6 +104,18 @@ def _hours(span: Any) -> float:
     return max(0.0, (span.end_time - span.start_time).total_seconds()) / 3600
 
 
+def owned_cost(span: Any, model: str | None, cfg: CostConfig) -> float | None:
+    """A local call's duration at the project's hourly rate, or None.
+
+    Applies when the span carries no token price: ``None``, or the 0 a local call is priced at on
+    ingest (an Ollama call with token usage is stored at 0, but the machine still costs its rate).
+    """
+    if span.cost_usd is not None and float(span.cost_usd) != 0:
+        return None
+    rate = owned_rate(span, model, cfg)
+    return rate * _hours(span) if rate is not None else None
+
+
 BUCKETS = ("useful", "failed", "error", "repeated", "unknown")
 WASTE = ("failed", "error", "repeated")
 NOT_ANSWERED = {"failed", "cancelled", "refused", "abstained", "clarification"}
@@ -192,15 +204,15 @@ async def summary(
         for span in spans:
             model = model_of(span.attributes if isinstance(span.attributes, dict) else None)
             span_owned = 0.0
-            if span.cost_usd is not None:
+            machine = owned_cost(span, model, cfg)
+            if machine is not None:
+                cost = span_owned = machine
+                owned += cost
+            elif span.cost_usd is not None:
                 cost = float(span.cost_usd)
                 paid += cost
             else:
-                rate = owned_rate(span, model, cfg)
-                if rate is None:
-                    continue
-                cost = span_owned = rate * _hours(span)
-                owned += cost
+                continue
             costed_spans += 1
             trace_cost += cost
             buckets[bucket_of(span, outcome, repeated)] += cost
