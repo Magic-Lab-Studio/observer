@@ -12,9 +12,13 @@ Configure with ``OBSERVER_URL`` (default http://127.0.0.1:8100) and ``OBSERVATOR
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import os
 import re
+import subprocess
 from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -27,6 +31,9 @@ DEFAULT_URL = "http://127.0.0.1:8100"
 MAX_SPANS = 200
 MAX_ROWS = 100
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
+# When this process started. A file under app/ changed after this means the code here is older.
+_PROCESS_STARTED = datetime.now(timezone.utc)
+_APP_DIR = Path(__file__).resolve().parents[1]
 
 
 class ObserverReadError(RuntimeError):
@@ -35,6 +42,54 @@ class ObserverReadError(RuntimeError):
 
 def content_enabled() -> bool:
     return os.getenv("OBSERVER_MCP_CONTENT", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _package_version() -> str:
+    try:
+        return importlib.metadata.version("magic-lab-observer-backend")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _commit() -> str | None:
+    """Short commit of the checkout this code runs from, or None (an installed wheel, or a venv
+    inside another repository). Read locally with git, never over the network."""
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(_APP_DIR), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+        head = subprocess.run(
+            ["git", "-C", str(_APP_DIR), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if top.returncode != 0 or head.returncode != 0:
+        return None
+    if Path(top.stdout.strip(), "backend", "app").resolve() != _APP_DIR:
+        return None
+    return head.stdout.strip() or None
+
+
+def _sources_newer_than_start() -> list[str]:
+    started = _PROCESS_STARTED.timestamp()
+    return [
+        str(path.relative_to(_APP_DIR))
+        for path in sorted(_APP_DIR.rglob("*.py"))
+        if path.stat().st_mtime > started
+    ]
+
+
+def server_build() -> dict[str, Any]:
+    newer = _sources_newer_than_start()
+    return {
+        "package_version": _package_version(),
+        "commit": _commit(),
+        "started_at": _PROCESS_STARTED.isoformat(),
+        "stale_sources": newer[:10],
+        "stale_source_count": len(newer),
+    }
 
 
 class ObserverReader:
@@ -338,7 +393,30 @@ def build_server(reader: ObserverReader) -> FastMCP:
             "/v1/analytics/manitos-quality", hours=hours, project_id=project_id
         )
         alerts = await reader.get("/v1/alerts/events", state="open", limit=20)
-        return {"quality": quality, "open_alerts": alerts}
+        build = server_build()
+        backend = await reader.get("/")
+        backend_version = "unknown"
+        if isinstance(backend, dict):
+            backend_version = str(backend.get("version") or "unknown")
+        warnings = []
+        if build["stale_source_count"]:
+            count, started = build["stale_source_count"], build["started_at"]
+            warnings.append(
+                f"Este servidor MCP arrancó a las {started} y {count} archivo(s) de su código "
+                "han cambiado desde entonces: reconecta con /mcp."
+            )
+        if backend_version != build["package_version"]:
+            warnings.append(
+                f"Este servidor MCP es la versión {build['package_version']} y el backend es "
+                f"{backend_version}: reconecta con /mcp."
+            )
+        return {
+            "quality": quality,
+            "open_alerts": alerts,
+            "server": build,
+            "backend": {"version": backend_version},
+            "warnings": warnings,
+        }
 
     @tool
     async def list_traces(
