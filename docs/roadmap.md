@@ -31,7 +31,7 @@ and write down what was learned or changed. Keep entries short.
 | 7 | Configurable capture privacy | done | #58 |
 | 8 | Ingestion reliability (persistent queue, backoff, metrics) | done | #59 |
 | 9 | Groundedness, configurable per project (hallucinations) | done | `rules` mode, then the judge modes; see `docs/groundedness.md` |
-| 10 | Outcomes and an agent span contract (why it did not answer) | done | #88, #89 |
+| 10 | Outcomes and an agent span contract (why it did not answer) | done, confirmed: `test_alert_fires_on_abstained_with_evidence` and `test_alert_stays_quiet_on_an_abstention_without_evidence` (`backend/tests/test_outcome_api.py`) | #88, #89 |
 | 11 | Ingest the events a system already emits | done | JSONL, `/v1/ingest/events`, `observer-ingest`; Loki and Azure not built |
 | 12 | Non-determinism: same input, N runs | done | repetitions, instability, gate, panel, `observer-replay` (dataset cases and real sessions from JSONL) |
 | 13 | Cost per outcome, not per token | done | 13a, owned capacity, cost per merged change and its rework (API and `/costs` card) |

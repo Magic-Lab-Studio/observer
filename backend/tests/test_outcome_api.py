@@ -81,6 +81,25 @@ async def test_alert_fires_on_abstained_with_evidence(client):
 
 
 @pytest.mark.anyio
+async def test_alert_stays_quiet_on_an_abstention_without_evidence(client):
+    # Same turn as the planted case, but the search found nothing: a legitimate abstention.
+    t0 = time.time() - 30
+    tid, spans = _abstention(t0)
+    for span in spans:
+        if span["span_type"] == "retrieval":
+            span["attributes"]["retrieval.passages"] = 0
+            span["attributes"]["retrieval.sources"] = []
+    await _ingest(client, spans)
+    row = (await client.get(f"/v1/agent/turns?project_id={PROJECT}&outcome=abstained")).json()["items"][0]
+    assert row["trace_id"] == tid and row["abstained_with_evidence"] is False
+    rule = {"name": "abstained with evidence", "metric": "abstained_with_evidence_rate",
+            "threshold": 0, "min_samples": 1, "window_minutes": 60, "project_id": PROJECT}
+    assert (await client.post("/v1/alerts/rules", json=rule)).status_code == 200
+    result = (await client.post("/v1/alerts/evaluate")).json()
+    assert result["opened"] == 0
+
+
+@pytest.mark.anyio
 async def test_explore_groups_by_outcome(client):
     t0 = time.time() - 60
     _, a = _abstention(t0)
