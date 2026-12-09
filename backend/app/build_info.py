@@ -16,11 +16,17 @@ def read_commit(app_dir: Path = APP_DIR) -> str | None:
     try:
         top = subprocess.run(
             ["git", "-C", str(app_dir), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, timeout=2, check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
         )
         head = subprocess.run(
             ["git", "-C", str(app_dir), "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=2, check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
