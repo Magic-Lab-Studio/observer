@@ -441,7 +441,12 @@ premium route can drive most of the spend.
 - 2026-11-06: Python SDK `span()` / `Tracer.span()`, a `with` block that makes the span current.
   Found writing an adapter for a synthetic agent: opening a turn's root without a decorator needed
   the private `_current_span`; Phoenix and Langfuse both have this.
-
+- 2026-11-02/03: Meta models (#85, built during the Meta Global AI Developer Hackathon): calls
+  attributed to `meta` / `ollama` from the client's base URL, Muse Spark as judge with Meta's
+  prices, the judge now reads the span input and output it grades (it was grading empty text),
+  case text checks decided from the stored reply, Cases follows the project selector. Learned:
+  Muse Spark's reasoning tokens count against the cap, so the judge asks for minimal effort. Next:
+  step 9, since "accuracy" without a source cannot catch hallucinations.
 - 2026-11-06: how to declare an abstention (`docs/agent-spans.md`). A synthetic support agent whose
   models answered "I could not find the price" showed every such turn as `answered`: rule 5 does
   not read the reply. Decision: keep it that way (works under `metadata`, any language) and document
@@ -493,6 +498,8 @@ Not scheduled; recorded here because the text above refers to this section.
 
 - Encrypt the SDK spool on disk and give it a maximum age.
 - Drop counters reported by the sender (what never reached the Observer).
+- Reply-text phrase checks are decided when a trace stored its reply (#85); for Manitos they stay
+  `unknown` by operator decision (metadata-only export).
 - OTLP over gRPC.
 - Conversations as an object: turn index, follow-ups, history state and one timeline per
   conversation (today: `session.id` only).

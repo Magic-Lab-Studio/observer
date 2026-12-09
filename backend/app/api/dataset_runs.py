@@ -120,13 +120,15 @@ async def create_run(
         raise HTTPException(
             status_code=422, detail="a case appears more than once with the same repetition"
         )
-    version = {**body.version.model_dump(), "rubric": RUBRIC}
+    seen = {entry.trace_id: await _observed(session, entry.trace_id) for entry in body.results}
+    rubrics = sorted({observed.get("rubric") or RUBRIC for observed, _ in seen.values()})
+    version = {**body.version.model_dump(), "rubric": " + ".join(rubrics)}
     run = DatasetRun(dataset_id=dataset_id, name=body.name, version=version)
     session.add(run)
     await session.flush()
     stored: list[RunResult] = []
     for entry in body.results:
-        observed, _ = await _observed(session, entry.trace_id)
+        observed, _ = seen[entry.trace_id]
         expect = items[entry.item_id].expect or {}
         text = expect.get("text") or {}
         reply = (await _reply_text(session, entry.trace_id)
