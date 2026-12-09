@@ -36,6 +36,7 @@ and write down what was learned or changed. Keep entries short.
 | 12 | Non-determinism: same input, N runs | done | repetitions, instability, gate, panel, `observer-replay` (dataset cases and real sessions from JSONL) |
 | 13 | Cost per outcome, not per token | done | 13a, owned capacity, cost per merged change and its rework (API and `/costs` card) |
 | 14 | Gate funnel and critical path | done | funnel, critical path, time budgets; bed check `--check 14` (funnel) |
+| 15 | A turn the user stopped is cancelled, not failed | done | #89 (outcome), #126 (step counts everywhere, rubric `manitos_turn@3`) |
 
 ## Step 1: health vs quality
 
@@ -512,6 +513,12 @@ is `cancelled`, not `failed`.
   turn in one conversation per repetition (sending its turns as separate cases loses the context
   the later turns depend on), and a merged change with no run at its commit must be reported as not
   checked, or every untested change looks free of rework.
+- 2026-12-09: status checked against merged PRs and the code on `origin/main`. Steps 9–14 were
+  already done (#91, #111 via #118, #88/#89, #90, #112/#114/#117/#120/#125, #116); step 15 had no
+  row and is now in the table (#89, #126). Step 11 has only the JSONL source: Loki and Azure are
+  not built. The first slice of 11 (`observer-ingest --dry-run`, which prints the traces and sends
+  nothing) is in #90 with tests in `backend/tests/test_event_ingest.py`.
+
 ## Later
 
 Not scheduled; recorded here because the text above refers to this section.
