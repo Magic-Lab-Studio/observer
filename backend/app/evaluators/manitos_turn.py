@@ -21,9 +21,10 @@ from typing import Any
 from app.evaluators.rubric_engine import _GRADE_BOUNDARIES
 from app.metrics_core import TurnSignals
 
-RUBRIC = "manitos_turn@2"
-# Rubrics this one replaces; the sweep removes their rows when it writes the new ones.
-LEGACY_RUBRICS = ("manitos_turn@1",)
+RUBRIC = "manitos_turn@3"
+# Rubrics this one replaces; the sweep removes their rows when it writes the new ones. @2 counted a
+# stopped turn as a reliability failure (step 15); @3 does not, so @2 rows are recomputed.
+LEGACY_RUBRICS = ("manitos_turn@1", "manitos_turn@2")
 PASS_THRESHOLD = 0.6
 # Highest overall score while correctness is unknown: just under the "A" boundary (0.90).
 UNKNOWN_CORRECTNESS_CAP = 0.89

@@ -147,7 +147,7 @@ async def test_runs_are_checked_stored_and_compared(client, db_session):
             },
         )
     ).json()
-    assert r1["version"]["rubric"] == "manitos_turn@2" and r1["version"]["commit"] == "abc123"
+    assert r1["version"]["rubric"] == "manitos_turn@3" and r1["version"]["commit"] == "abc123"
     assert r1["results"][0]["status"] == "pass" and r2["results"][0]["status"] == "fail"
     assert r1["summary"]["pass_rate"] == 1.0 and r2["summary"]["pass_rate"] == 0.0
 

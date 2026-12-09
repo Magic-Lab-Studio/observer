@@ -344,3 +344,15 @@ async def test_a_stopped_turn_is_not_a_failed_trace_and_a_failure_says_its_cause
     assert set(ids) == {tool_failed.id, plain.id} and out["count"] == 2
     assert ids[tool_failed.id]["reasons"][0] == "tool error"
     assert ids[plain.id]["reasons"] == ["trace status is error"]
+
+
+@pytest.mark.anyio
+async def test_failed_list_stops_at_its_limit_and_says_it_is_not_complete(client, db_session):
+    for _ in range(3):
+        await _trace(db_session, status="error")
+    await db_session.commit()
+    server, _ = await _session(client)
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        out = await _call(session, "list_failed_traces", limit=2)
+    assert out["count"] == 2 and out["complete"] is False and "may be more" in out["note"]
+    assert len(out["traces"]) == 2

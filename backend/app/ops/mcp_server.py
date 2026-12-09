@@ -382,7 +382,11 @@ def build_server(reader: ObserverReader) -> FastMCP:
             row["reasons"].append(f"health score {view['score']} (grade {view['grade']})")
             row["health_score"] = view["score"]
         kept: dict[str, dict[str, Any]] = {}
+        checked = 0
         for trace_id, row in rows.items():
+            if len(kept) >= limit:
+                break  # enough failures found: stop before asking for more spans
+            checked += 1
             cause, tool_error = await _end_cause(reader, trace_id)
             if cause == "cancelled" and not tool_error:
                 continue  # the user stopped it: not a failure (decided 2026-11-05)
@@ -391,7 +395,17 @@ def build_server(reader: ObserverReader) -> FastMCP:
             elif cause:
                 row["reasons"].insert(0, f"end cause {cause}")
             kept[trace_id] = row
-        return {"count": len(kept), "traces": list(kept.values())[:limit]}
+        # the two queries are capped at `limit` each: a full page may hide more failures
+        source_full = len(errors.get("traces", [])) >= limit or (
+            len(low.get("evaluations", [])) >= limit
+        )
+        complete = checked == len(rows) and not source_full
+        out: dict[str, Any] = {"count": len(kept), "complete": complete,
+                               "traces": list(kept.values())}
+        if not complete:
+            out["note"] = (f"count is the failures found before the limit of {limit}; "
+                           "there may be more")
+        return out
 
     @tool
     async def get_trace(trace_id: str) -> dict[str, Any]:

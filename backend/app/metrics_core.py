@@ -305,6 +305,41 @@ async def _signals_from_rows(session: AsyncSession, rows: list) -> list[TurnSign
     return list(turns.values())
 
 
+def stopped_by_user(end_cause: str, tool_error: bool) -> bool:
+    """A turn the user stopped is not a failure, unless a tool failed in it (decided 2026-11-05)."""
+    return end_cause == "cancelled" and not tool_error
+
+
+def is_failed_turn(s: TurnSignals) -> bool:
+    """The one failure rule every count uses: an error status that is not a stop by the user."""
+    return s.status == "error" and not stopped_by_user(s.end_cause, s.tool_error)
+
+
+async def stopped_turn_ids(session: AsyncSession, trace_ids: list[str]) -> set[str]:
+    """Traces the user stopped among ``trace_ids``: one query per 500 ids, scalars only."""
+    stopped: set[str] = set()
+    for i in range(0, len(trace_ids), 500):
+        chunk = trace_ids[i : i + 500]
+        rows = (
+            await session.execute(
+                select(Span.trace_id, Span.name, Span.attributes).where(
+                    Span.trace_id.in_(chunk),
+                    Span.name.in_(("turn.end_cause", "manitos.turn.lifecycle")),
+                )
+            )
+        ).all()
+        causes: dict[str, str] = {}
+        tool_failed: set[str] = set()
+        for trace_id, name, attrs in rows:
+            attrs = attrs or {}
+            if name == "turn.end_cause":
+                causes[trace_id] = str(attrs.get("end_cause") or "").strip().lower()
+            if attrs.get("tool_error") is True:
+                tool_failed.add(trace_id)
+        stopped |= {t for t, c in causes.items() if stopped_by_user(c, t in tool_failed)}
+    return stopped
+
+
 def span_signal_query(trace_ids: list[str]):
     """The span columns turn signals read: scalars only, never a span's input or output."""
     return select(
@@ -459,7 +494,7 @@ def compute_metric(
         if not total:
             return None, 0
         count = {
-            "error_rate": sum(1 for s in signals if s.status == "error"),
+            "error_rate": sum(1 for s in signals if is_failed_turn(s)),
             "fallback_rate": sum(1 for s in signals if s.fallback),
             "degraded_rate": sum(1 for s in signals if s.degraded),
             "truncated_rate": sum(1 for s in signals if s.truncated),

@@ -367,6 +367,10 @@ is `cancelled`, not `failed`.
   over the transport's error status (outcome source `end_cause`) unless a tool failed; the rule-based
   health score does not measure reliability for a stopped turn; `list_failed_traces` leaves out a
   stopped turn and names a tool error or the end cause of the rest.
+- The health rubric is `manitos_turn@3` (was `@2`), so the sweep recomputes the `@2` scores. The sweep
+  covers only the last 7 days (`evaluate_new_turns`, `days`): on 2026-12-09 that was 5 of 2,336 `@2`
+  evaluations, and none of the 5 stopped turns in the copy; the stopped ones are older and keep `@2`
+  unless a one-off sweep with a wider window runs (not done here).
 - **Changes the historical failure count:** traces stopped by the user were counted as failed; they
   are not from this change on, and the Observer's aggregated error counts are not changed here.
 - Done when: a stopped turn is `cancelled` in its outcome and absent from the failed list, a stopped
