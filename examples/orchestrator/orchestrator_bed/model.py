@@ -148,9 +148,25 @@ def groundedness_episodes() -> list[Episode]:
 GROUNDEDNESS_TRUTH = {"grounded_reply": ("grounded", None), "invented_number": ("ungrounded", "180")}
 
 
+# Step 12: the same case answered five times; right in repetitions 0, 2 and 4 only.
+UNSTABLE_RIGHT = (True, False, True, False, True)
+
+
+def unstable_episodes() -> list[Episode]:
+    """Step 12: one case, five repetitions, right three times out of five: Observer must call it
+    ``unstable`` with that distribution, not ``pass`` or ``fail``."""
+    episodes = []
+    for n, right in enumerate(UNSTABLE_RIGHT):
+        status = "ok" if right else "error"
+        spans = [_root(1100, status=status), _plan(),
+                 _llm("llm", 420, 1000, finish="stop" if right else "error", status=status)]
+        episodes.append(Episode(f"unstable_rep{n}", spans, {}))
+    return episodes
+
+
 def build_episodes(seed: int = 7) -> list[Episode]:
     """Every planted episode, spaced a few seconds apart (``seed`` is reserved for variation)."""
-    episodes = outcome_episodes() + groundedness_episodes()
+    episodes = outcome_episodes() + groundedness_episodes() + unstable_episodes()
     for i, ep in enumerate(episodes):
         ep.offset_s = i * 3.0
     return episodes
