@@ -227,3 +227,16 @@ def test_summarize_scores_reports_health_apart_from_the_capped_overall():
     assert out["avg_score"] == pytest.approx(UNKNOWN_CORRECTNESS_CAP)
     assert out["avg_health"] == pytest.approx(1.0) and out["correctness_known"] == 0
     assert out["models"][0]["avg_health"] == pytest.approx(1.0)
+
+
+def test_a_stopped_turn_has_no_reliability_failure():
+    # step 15: the user stopped it; reliability is not measured, so the turn is not a failure
+    scored = score_turn(_signals(status="error", end_cause="cancelled", duration_ms=1000.0))
+    assert "reliability" not in [c["name"] for c in scored["criteria"]]
+    assert scored["passed"] is True
+
+
+def test_a_stopped_turn_with_a_tool_error_keeps_its_reliability_failure():
+    scored = score_turn(_signals(status="error", end_cause="cancelled", tool_error=True))
+    assert "reliability" in [c["name"] for c in scored["criteria"]]
+    assert scored["passed"] is False

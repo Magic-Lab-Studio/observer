@@ -319,3 +319,28 @@ async def test_denials_and_decisions_are_readable_single_line_and_contract_only(
     (decision,) = decisions["items"]
     assert decision["attributes"]["decision.choice"] == "tool"
     assert "prompt" not in decision["attributes"]
+
+
+@pytest.mark.anyio
+async def test_a_stopped_turn_is_not_a_failed_trace_and_a_failure_says_its_cause(client, db_session):
+    # step 15: a turn the user stopped (its trace status is error) is not listed as failed;
+    # a real failure says why it failed
+    stopped = await _trace(db_session, status="error")
+    tool_failed = await _trace(db_session, status="error")
+    plain = await _trace(db_session, status="error")
+    for trace, cause in ((stopped, "cancelled"), (tool_failed, "cancelled")):
+        db_session.add(Span(trace_id=trace.id, name="turn.end_cause", span_type="event",
+                            start_time=datetime.now(timezone.utc), status="ok",
+                            attributes={"end_cause": cause}))
+    db_session.add(Span(trace_id=tool_failed.id, name="manitos.turn.lifecycle", span_type="turn",
+                        start_time=datetime.now(timezone.utc), status="error",
+                        attributes={"tool_error": True}))
+    await db_session.commit()
+    server, _ = await _session(client)
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        out = await _call(session, "list_failed_traces", limit=10)
+    ids = {t["id"]: t for t in out["traces"]}
+    assert stopped.id not in ids
+    assert set(ids) == {tool_failed.id, plain.id} and out["count"] == 2
+    assert ids[tool_failed.id]["reasons"][0] == "tool error"
+    assert ids[plain.id]["reasons"] == ["trace status is error"]

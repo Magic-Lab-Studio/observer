@@ -356,6 +356,22 @@ premium route can drive most of the spend.
   gate stops its episodes plant (`run_bed.py --check 14`); the critical path is checked by unit
   tests only (the bed's episodes have no sequential independent model calls).
 
+## Step 15: why a turn failed, and a stop is not a failure
+
+Problem: a turn the user stopped (its trace status is `error`) counted as a failure: its health
+score took reliability 0, and `list_failed_traces` listed it with the constant reason "trace status
+is error", so the failed list could not say why anything failed. Decided 2026-11-05: a stopped turn
+is `cancelled`, not `failed`.
+
+- **Built (2026-12-09):** the `turn.end_cause` event sets the turn's `end_cause`; `cancelled` wins
+  over the transport's error status (outcome source `end_cause`) unless a tool failed; the rule-based
+  health score does not measure reliability for a stopped turn; `list_failed_traces` leaves out a
+  stopped turn and names a tool error or the end cause of the rest.
+- **Changes the historical failure count:** traces stopped by the user were counted as failed; they
+  are not from this change on, and the Observer's aggregated error counts are not changed here.
+- Done when: a stopped turn is `cancelled` in its outcome and absent from the failed list, a stopped
+  turn with a tool error stays failed, and each change has a test that fails without it.
+
 ## Reference comparison (documentation only)
 
 | Product | Worth learning from |

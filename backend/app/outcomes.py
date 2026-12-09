@@ -39,6 +39,8 @@ def derive_outcome(s: TurnSignals) -> tuple[str, str, str]:
         outcome, source = s.declared_outcome[2], "attribute"
     elif s.close_kind in CLOSE_KINDS:
         outcome, source = CLOSE_KINDS[s.close_kind], "close"
+    elif s.end_cause == "cancelled" and not s.tool_error:
+        outcome, source = "cancelled", "end_cause"
     elif s.status == "error":
         outcome, source = "failed", "status"
     elif _degraded(s):

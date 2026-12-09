@@ -59,12 +59,19 @@ def grade_for(score: float) -> str:
 
 def score_turn(s: TurnSignals) -> dict[str, Any]:
     """Weighted score of a turn's signals; criteria without data are left out and re-weighted."""
+    stopped = s.end_cause == "cancelled"  # the user stopped it: not measured as a failure
     criteria = [
-        Criterion(
-            "reliability",
-            0.30,
-            0.0 if (s.status == "error" or s.tool_error) else 1.0,
-            "error" if s.status == "error" else "tool error" if s.tool_error else "ok",
+        *(
+            []
+            if stopped and not s.tool_error
+            else [
+                Criterion(
+                    "reliability",
+                    0.30,
+                    0.0 if (s.status == "error" or s.tool_error) else 1.0,
+                    "error" if s.status == "error" else "tool error" if s.tool_error else "ok",
+                )
+            ]
         ),
         Criterion(
             "complete", 0.20, 0.0 if s.truncated else 1.0, "truncated" if s.truncated else "ok"
@@ -92,7 +99,7 @@ def score_turn(s: TurnSignals) -> dict[str, Any]:
     total_weight = sum(c.weight for c in criteria)
     health = sum(c.weight * c.score for c in criteria) / total_weight
     score = min(health, UNKNOWN_CORRECTNESS_CAP)
-    failed = s.status == "error" or s.tool_error
+    failed = (s.status == "error" and not stopped) or s.tool_error
     answered = s.answered_by or s.model
     return {
         "rubric": RUBRIC,

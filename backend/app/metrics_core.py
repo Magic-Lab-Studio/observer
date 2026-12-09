@@ -126,6 +126,9 @@ class TurnSignals:
     session_id: str = ""
     provider: str = ""  # gen_ai.system of the LLM span the model was taken from
     span_error: bool = False
+    # ``end_cause`` of the turn.end_cause event Manitos writes when the turn ends ("cancelled" when
+    # the user stopped it); a stopped turn is not a failure whatever its transport status says.
+    end_cause: str = ""
     # (start, model, provider) of the latest LLM span; used only when no Manitos span names a model
     llm_pick: tuple[datetime, str, str] | None = field(default=None, repr=False, compare=False)
     llm_truncated: bool = False
@@ -377,6 +380,8 @@ def _apply_agent_span(
 
 
 def _apply_span(signals: TurnSignals, name: str, attrs: dict[str, Any]) -> None:
+    if name == "turn.end_cause":
+        signals.end_cause = str(attrs.get("end_cause") or "").strip().lower()[:40]
     if name == "manitos.turn.lifecycle":
         signals.degraded = attrs.get("llm_degraded") is True
         signals.truncated = attrs.get("llm_truncated") is True
