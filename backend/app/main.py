@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
+from app import build_info
 from app.api import agent as agent_api
 from app.api import alerts as alerts_api
 from app.api import analytics, evaluations, manitos_ingest, providers, traces
@@ -226,18 +227,29 @@ async def health_check() -> dict:
     if db_status != "ok":
         # 200 "healthy" with db=error hid a broken database from systemd and monitors (audit
         # 2026-10-17)
-        degraded = {"status": "degraded", "db": db_status, "version": "0.3.0"}
+        degraded = {
+            "status": "degraded",
+            "db": db_status,
+            "version": "0.3.0",
+            "build": build_info.BUILD_COMMIT,
+        }
         return JSONResponse(status_code=503, content=degraded)
-    return {"status": "healthy", "db": db_status, "version": "0.3.0"}
+    return {
+        "status": "healthy",
+        "db": db_status,
+        "version": "0.3.0",
+        "build": build_info.BUILD_COMMIT,
+    }
 
 
 @app.get("/")
-async def root() -> dict[str, str]:
-    """Root endpoint."""
+async def root() -> dict[str, str | None]:
+    """Root endpoint. `build` is the short commit this process runs from, or null when unknown."""
     return {
         "name": "LLM Observatory",
         "version": "0.3.0",
         "docs": "/docs",
+        "build": build_info.BUILD_COMMIT,
     }
 
 

@@ -15,7 +15,6 @@ import argparse
 import importlib.metadata
 import os
 import re
-import subprocess
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +24,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from app import build_info
 from app.ingest_validation import parse_iso8601
 
 DEFAULT_URL = "http://127.0.0.1:8100"
@@ -34,6 +34,8 @@ _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorld
 # When this process started. A file under app/ changed after this means the code here is older.
 _PROCESS_STARTED = datetime.now(timezone.utc)
 _APP_DIR = Path(__file__).resolve().parents[1]
+# The build of this server, read at its start-up (the same way the backend reads its own)
+_OWN_COMMIT = build_info.BUILD_COMMIT
 
 
 class ObserverReadError(RuntimeError):
@@ -51,27 +53,6 @@ def _package_version() -> str:
         return "unknown"
 
 
-def _commit() -> str | None:
-    """Short commit of the checkout this code runs from, or None (an installed wheel, or a venv
-    inside another repository). Read locally with git, never over the network."""
-    try:
-        top = subprocess.run(
-            ["git", "-C", str(_APP_DIR), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, timeout=2, check=False,
-        )
-        head = subprocess.run(
-            ["git", "-C", str(_APP_DIR), "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=2, check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if top.returncode != 0 or head.returncode != 0:
-        return None
-    if Path(top.stdout.strip(), "backend", "app").resolve() != _APP_DIR:
-        return None
-    return head.stdout.strip() or None
-
-
 def _sources_newer_than_start() -> list[str]:
     started = _PROCESS_STARTED.timestamp()
     return [
@@ -85,7 +66,7 @@ def server_build() -> dict[str, Any]:
     newer = _sources_newer_than_start()
     return {
         "package_version": _package_version(),
-        "commit": _commit(),
+        "commit": _OWN_COMMIT,
         "started_at": _PROCESS_STARTED.isoformat(),
         "stale_sources": newer[:10],
         "stale_source_count": len(newer),
@@ -395,10 +376,16 @@ def build_server(reader: ObserverReader) -> FastMCP:
         alerts = await reader.get("/v1/alerts/events", state="open", limit=20)
         build = server_build()
         backend = await reader.get("/")
-        backend_version = "unknown"
+        backend_version, backend_build = "unknown", None
         if isinstance(backend, dict):
             backend_version = str(backend.get("version") or "unknown")
+            backend_build = backend.get("build") or None
         warnings = []
+        if build["commit"] and backend_build and backend_build != build["commit"]:
+            warnings.append(
+                f"Este servidor MCP es de la compilación {build['commit']} y el backend de la "
+                f"{backend_build}: reconecta con /mcp."
+            )
         if build["stale_source_count"]:
             count, started = build["stale_source_count"], build["started_at"]
             warnings.append(
@@ -414,7 +401,7 @@ def build_server(reader: ObserverReader) -> FastMCP:
             "quality": quality,
             "open_alerts": alerts,
             "server": build,
-            "backend": {"version": backend_version},
+            "backend": {"version": backend_version, "build": backend_build},
             "warnings": warnings,
         }
 
