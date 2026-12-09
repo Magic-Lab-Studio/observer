@@ -21,9 +21,10 @@ from typing import Any
 from app.evaluators.rubric_engine import _GRADE_BOUNDARIES
 from app.metrics_core import TurnSignals
 
-RUBRIC = "manitos_turn@2"
-# Rubrics this one replaces; the sweep removes their rows when it writes the new ones.
-LEGACY_RUBRICS = ("manitos_turn@1",)
+RUBRIC = "manitos_turn@3"
+# Rubrics this one replaces; the sweep removes their rows when it writes the new ones. @2 counted a
+# stopped turn as a reliability failure (step 15); @3 does not, so @2 rows are recomputed.
+LEGACY_RUBRICS = ("manitos_turn@1", "manitos_turn@2")
 PASS_THRESHOLD = 0.6
 # Highest overall score while correctness is unknown: just under the "A" boundary (0.90).
 UNKNOWN_CORRECTNESS_CAP = 0.89
@@ -59,12 +60,19 @@ def grade_for(score: float) -> str:
 
 def score_turn(s: TurnSignals) -> dict[str, Any]:
     """Weighted score of a turn's signals; criteria without data are left out and re-weighted."""
+    stopped = s.end_cause == "cancelled"  # the user stopped it: not measured as a failure
     criteria = [
-        Criterion(
-            "reliability",
-            0.30,
-            0.0 if (s.status == "error" or s.tool_error) else 1.0,
-            "error" if s.status == "error" else "tool error" if s.tool_error else "ok",
+        *(
+            []
+            if stopped and not s.tool_error
+            else [
+                Criterion(
+                    "reliability",
+                    0.30,
+                    0.0 if (s.status == "error" or s.tool_error) else 1.0,
+                    "error" if s.status == "error" else "tool error" if s.tool_error else "ok",
+                )
+            ]
         ),
         Criterion(
             "complete", 0.20, 0.0 if s.truncated else 1.0, "truncated" if s.truncated else "ok"
@@ -92,7 +100,7 @@ def score_turn(s: TurnSignals) -> dict[str, Any]:
     total_weight = sum(c.weight for c in criteria)
     health = sum(c.weight * c.score for c in criteria) / total_weight
     score = min(health, UNKNOWN_CORRECTNESS_CAP)
-    failed = s.status == "error" or s.tool_error
+    failed = (s.status == "error" and not stopped) or s.tool_error
     answered = s.answered_by or s.model
     return {
         "rubric": RUBRIC,

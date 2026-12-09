@@ -339,7 +339,7 @@ KPIs from the same endpoint, so 7 d and 30 d ranges use every turn.
 
 ### Automatic turn evaluations
 
-Every Manitos turn is scored without a model by a deterministic rubric (`manitos_turn@2`) of
+Every Manitos turn is scored without a model by a deterministic rubric (`manitos_turn@3`) of
 **operational health**: reliability (error / tool error), completeness (truncated), degradation,
 fallback, latency and time to first token, with fixed weights; a turn passes at 0.6 unless it failed
 outright. These signals say how the turn ran, not whether the answer was right, so **correctness is
@@ -759,7 +759,7 @@ export OBSERVATORY_JUDGE_MODEL=gpt-4o      # default for openai
 A cloud judge reads the trace content it grades, so that content goes to the provider. Muse Spark
 through the Meta Model API: [docs/meta.md](docs/meta.md).
 
-Automatic operational-health evaluations (`manitos_turn@2` for the agent-runtime integration,
+Automatic operational-health evaluations (`manitos_turn@3` for the agent-runtime integration,
 `generic_turn@1` for any other project) need no judge: they score how a trace ran, and answer
 correctness stays `unknown`.
 

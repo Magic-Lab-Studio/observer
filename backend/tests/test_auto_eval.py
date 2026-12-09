@@ -46,7 +46,7 @@ def test_fast_healthy_turn_cannot_be_excellent_while_correctness_is_unknown():
     assert scored["health"] == {"score": 1.0, "grade": "A"}
     assert scored["correctness"] == {"status": "unknown", "score": None}
     assert scored["score"] == UNKNOWN_CORRECTNESS_CAP and scored["grade"] == "B"
-    assert scored["rubric"] == "manitos_turn@2" and scored["passed"] is True
+    assert scored["rubric"] == "manitos_turn@3" and scored["passed"] is True
     names = {c["name"] for c in scored["criteria"]}
     assert {"reliability", "degradation"} <= names and not {"health", "quality"} & names
 
@@ -120,7 +120,7 @@ async def test_sweep_scores_each_turn_once_and_waits_for_the_lifecycle_span(db_s
     total = (await db_session.execute(select(func.count()).select_from(Evaluation))).scalar()
     assert total == 2
     stored = await db_session.get(Evaluation, evaluation_id(a.id))
-    assert stored.evaluator_type == "rule_based" and stored.criteria["rubric"] == "manitos_turn@2"
+    assert stored.evaluator_type == "rule_based" and stored.criteria["rubric"] == "manitos_turn@3"
     assert stored.result["provider"] == "groq" and stored.result["passed"] is True
 
     db_session.add(
@@ -227,3 +227,39 @@ def test_summarize_scores_reports_health_apart_from_the_capped_overall():
     assert out["avg_score"] == pytest.approx(UNKNOWN_CORRECTNESS_CAP)
     assert out["avg_health"] == pytest.approx(1.0) and out["correctness_known"] == 0
     assert out["models"][0]["avg_health"] == pytest.approx(1.0)
+
+
+def test_a_stopped_turn_has_no_reliability_failure():
+    # step 15: the user stopped it; reliability is not measured, so the turn is not a failure
+    scored = score_turn(_signals(status="error", end_cause="cancelled", duration_ms=1000.0))
+    assert "reliability" not in [c["name"] for c in scored["criteria"]]
+    assert scored["passed"] is True
+
+
+def test_a_stopped_turn_with_a_tool_error_keeps_its_reliability_failure():
+    scored = score_turn(_signals(status="error", end_cause="cancelled", tool_error=True))
+    assert "reliability" in [c["name"] for c in scored["criteria"]]
+    assert scored["passed"] is False
+
+
+@pytest.mark.anyio
+async def test_a_stopped_turn_scored_before_the_fix_is_recomputed_on_the_next_sweep(db_session):
+    # step 15 (rubric @3): a turn the user stopped, scored under @2 (reliability 0, failed), must
+    # be recomputed by the sweep and replaced by the new score, which passes
+    from app.evaluators.manitos_turn import RUBRIC
+
+    turn = await _turn(db_session, status="error")
+    db_session.add(Span(trace_id=turn.id, name="turn.end_cause", span_type="event",
+                        start_time=turn.start_time, status="ok",
+                        attributes={"end_cause": "cancelled"}))
+    db_session.add(Evaluation(
+        id=evaluation_id(turn.id, "manitos_turn@2"), trace_id=turn.id,
+        evaluator_type="rule_based", score=0.3,
+        criteria={"rubric": "manitos_turn@2"}, result={"grade": "D", "passed": False},
+    ))
+    await db_session.commit()
+
+    assert await evaluate_new_turns(db_session) == 1
+    rows = (await db_session.execute(select(Evaluation))).scalars().all()
+    assert [r.id for r in rows] == [evaluation_id(turn.id, RUBRIC)]
+    assert rows[0].result["passed"] is True

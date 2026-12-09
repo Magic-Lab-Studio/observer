@@ -305,6 +305,19 @@ def trace_detail(
 # ── the server ────────────────────────────────────────────────────────────────
 
 
+async def _end_cause(reader: ObserverReader, trace_id: str) -> tuple[str, bool]:
+    """How a turn ended (its turn.end_cause event) and whether a tool failed in it."""
+    spans = await reader.get(f"/v1/traces/{trace_id}/spans")
+    cause, tool_error = "", False
+    for span in spans if isinstance(spans, list) else []:
+        attrs = span.get("attributes") or {}
+        if span.get("name") == "turn.end_cause":
+            cause = str(attrs.get("end_cause") or "").strip().lower()[:40]
+        if attrs.get("tool_error") is True:
+            tool_error = True
+    return cause, tool_error
+
+
 def build_server(reader: ObserverReader) -> FastMCP:
     mcp = FastMCP(
         "observer",
@@ -368,7 +381,31 @@ def build_server(reader: ObserverReader) -> FastMCP:
             view = evaluation_view(ev)
             row["reasons"].append(f"health score {view['score']} (grade {view['grade']})")
             row["health_score"] = view["score"]
-        return {"count": len(rows), "traces": list(rows.values())[:limit]}
+        kept: dict[str, dict[str, Any]] = {}
+        checked = 0
+        for trace_id, row in rows.items():
+            if len(kept) >= limit:
+                break  # enough failures found: stop before asking for more spans
+            checked += 1
+            cause, tool_error = await _end_cause(reader, trace_id)
+            if cause == "cancelled" and not tool_error:
+                continue  # the user stopped it: not a failure (decided 2026-11-05)
+            if tool_error:
+                row["reasons"].insert(0, "tool error")
+            elif cause:
+                row["reasons"].insert(0, f"end cause {cause}")
+            kept[trace_id] = row
+        # the two queries are capped at `limit` each: a full page may hide more failures
+        source_full = len(errors.get("traces", [])) >= limit or (
+            len(low.get("evaluations", [])) >= limit
+        )
+        complete = checked == len(rows) and not source_full
+        out: dict[str, Any] = {"count": len(kept), "complete": complete,
+                               "traces": list(kept.values())}
+        if not complete:
+            out["note"] = (f"count is the failures found before the limit of {limit}; "
+                           "there may be more")
+        return out
 
     @tool
     async def get_trace(trace_id: str) -> dict[str, Any]:

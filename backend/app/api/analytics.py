@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cost import EQUIVALENT_KEY, classify, estimate
 from app.db import DbSession
-from app.metrics_core import ROW_LIMIT, aware, percentile
+from app.metrics_core import ROW_LIMIT, aware, percentile, stopped_turn_ids
 from app.metrics_query import QueryError, QueryRequest, run_query
 from app.metrics_query import schema as query_schema
 from app.models.evaluation import Evaluation
@@ -551,9 +551,14 @@ async def overview(
         query = query.where(Trace.environment == environment)
     rows = (await session.execute(query)).all()
     truncated = len(rows) > ROW_LIMIT
-    return summarize_overview(
-        rows[:ROW_LIMIT], start=start, end=end, buckets=buckets, truncated=truncated
-    )
+    rows = rows[:ROW_LIMIT]
+    stopped = await stopped_turn_ids(session, [row[0] for row in rows])
+    # a turn the user stopped is cancelled, not an error (step 15, same rule as the metrics)
+    rows = [
+        (tid, name, turn_id, "cancelled" if tid in stopped else status, t0, t1, meta)
+        for tid, name, turn_id, status, t0, t1, meta in rows
+    ]
+    return summarize_overview(rows, start=start, end=end, buckets=buckets, truncated=truncated)
 
 
 @router.get("/environments")

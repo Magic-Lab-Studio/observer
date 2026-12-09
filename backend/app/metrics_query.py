@@ -25,6 +25,7 @@ from app.metrics_core import (
     TurnSignals,
     aware,
     classify_attempt,
+    is_failed_turn,
     load_turn_signals,
     percentile,
 )
@@ -242,7 +243,7 @@ def turn_records(turns: list[TurnSignals]) -> list[dict[str, Any]]:
                 "session_id": s.session_id,
                 "duration_ms": s.duration_ms,
                 "ttft_ms": s.ttft_ms,
-                "error": 1.0 if s.status == "error" else 0.0,
+                "error": 1.0 if is_failed_turn(s) else 0.0,
                 "degraded": 1.0 if s.degraded else 0.0,
                 "truncated": 1.0 if s.truncated else 0.0,
                 "tool_error": 1.0 if s.tool_error else 0.0,

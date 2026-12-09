@@ -147,3 +147,24 @@ def test_an_unknown_outcome_metric_is_an_error():
 
     with pytest.raises(ValueError):
         compute_metric("outcome_answerd_rate", [_turn(_llm())])
+
+
+def _stopped(status="error", tool_error=False):
+    """A turn whose trace says error and whose turn.end_cause event says the user stopped it."""
+    from app.metrics_core import _apply_span
+
+    s = TurnSignals(trace_id="t", status=status, tool_error=tool_error)
+    _apply_span(s, "turn.end_cause", {"end_cause": "cancelled"})
+    _finish(s)
+    return s
+
+
+def test_a_stopped_turn_is_cancelled_by_its_end_cause_even_when_the_trace_says_error():
+    # decided 2026-11-05: a turn the user stopped is cancelled, not failed (step 15)
+    s = _stopped()
+    assert (s.end_cause, s.outcome, s.outcome_source) == ("cancelled", "cancelled", "end_cause")
+
+
+def test_a_stopped_turn_with_a_tool_error_still_counts_as_failed():
+    s = _stopped(tool_error=True)
+    assert s.outcome == "failed"
