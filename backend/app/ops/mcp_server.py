@@ -30,6 +30,8 @@ from app.ingest_validation import parse_iso8601
 DEFAULT_URL = "http://127.0.0.1:8100"
 MAX_SPANS = 200
 MAX_ROWS = 100
+# pages list_failed_traces reads to refill a window emptied by cancelled turns
+FAILED_PAGES = 5
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 # When this process started. A file under app/ changed after this means the code here is older.
 _PROCESS_STARTED = datetime.now(timezone.utc)
@@ -431,45 +433,75 @@ def build_server(reader: ObserverReader) -> FastMCP:
         """Traces that failed: status=error, plus turns whose operational-health score fell below
         `health_below` (rule-based evaluation). Each row says why."""
         limit = max(1, min(limit, MAX_ROWS))
-        errors = await reader.get("/v1/traces/", status="error", project_id=project_id, limit=limit)
-        low = await reader.get(
-            "/v1/evaluations/",
-            evaluator_type="rule_based",
-            max_score=health_below,
-            limit=limit,
-        )
-        rows: dict[str, dict[str, Any]] = {}
-        for trace in errors.get("traces", []):
-            rows[trace["id"]] = {**trace_row(trace), "reasons": ["trace status is error"]}
-        for ev in low.get("evaluations", []):
-            row = rows.setdefault(ev["trace_id"], {"id": ev["trace_id"], "reasons": []})
-            view = evaluation_view(ev)
-            row["reasons"].append(f"health score {view['score']} (grade {view['grade']})")
-            row["health_score"] = view["score"]
         kept: dict[str, dict[str, Any]] = {}
-        checked = 0
-        for trace_id, row in rows.items():
-            if len(kept) >= limit:
-                break  # enough failures found: stop before asking for more spans
-            checked += 1
-            cause, tool_error = await _end_cause(reader, trace_id)
-            if cause == "cancelled" and not tool_error:
-                continue  # the user stopped it: not a failure (decided 2026-11-05)
-            if tool_error:
-                row["reasons"].insert(0, "tool error")
-            elif cause:
-                row["reasons"].insert(0, f"end cause {cause}")
-            kept[trace_id] = row
-        # the two queries are capped at `limit` each: a full page may hide more failures
-        source_full = len(errors.get("traces", [])) >= limit or (
-            len(low.get("evaluations", [])) >= limit
-        )
-        complete = checked == len(rows) and not source_full
-        out: dict[str, Any] = {"count": len(kept), "complete": complete,
-                               "traces": list(kept.values())}
+        seen: set[str] = set()
+        stopped_early = False
+        errors_done = low_done = False
+        # Cancelled turns are dropped after the fetch, so a page of them would leave older real
+        # failures out of reach (the tool has no offset; PR #126 review): fetch further pages
+        # until `limit` failures are kept or both sources run out, at most FAILED_PAGES pages.
+        for page in range(FAILED_PAGES):
+            offset = page * limit
+            errors = (
+                {"traces": []}
+                if errors_done
+                else await reader.get(
+                    "/v1/traces/",
+                    status="error",
+                    project_id=project_id,
+                    limit=limit,
+                    offset=offset,
+                )
+            )
+            low = (
+                {"evaluations": []}
+                if low_done
+                else await reader.get(
+                    "/v1/evaluations/",
+                    evaluator_type="rule_based",
+                    max_score=health_below,
+                    limit=limit,
+                    offset=offset,
+                )
+            )
+            errors_done = errors_done or len(errors.get("traces", [])) < limit
+            low_done = low_done or len(low.get("evaluations", [])) < limit
+            rows: dict[str, dict[str, Any]] = {}
+            for trace in errors.get("traces", []):
+                if trace["id"] not in seen:
+                    rows[trace["id"]] = {**trace_row(trace), "reasons": ["trace status is error"]}
+            for ev in low.get("evaluations", []):
+                if ev["trace_id"] in seen:
+                    continue
+                row = rows.setdefault(ev["trace_id"], {"id": ev["trace_id"], "reasons": []})
+                view = evaluation_view(ev)
+                row["reasons"].append(f"health score {view['score']} (grade {view['grade']})")
+                row["health_score"] = view["score"]
+            for trace_id, row in rows.items():
+                if len(kept) >= limit:
+                    stopped_early = True
+                    break  # enough failures found: stop before asking for more spans
+                seen.add(trace_id)
+                cause, tool_error = await _end_cause(reader, trace_id)
+                if cause == "cancelled" and not tool_error:
+                    continue  # the user stopped it: not a failure (decided 2026-11-05)
+                if tool_error:
+                    row["reasons"].insert(0, "tool error")
+                elif cause:
+                    row["reasons"].insert(0, f"end cause {cause}")
+                kept[trace_id] = row
+            if len(kept) >= limit or (errors_done and low_done):
+                break
+        complete = errors_done and low_done and not stopped_early
+        out: dict[str, Any] = {
+            "count": len(kept),
+            "complete": complete,
+            "traces": list(kept.values()),
+        }
         if not complete:
-            out["note"] = (f"count is the failures found before the limit of {limit}; "
-                           "there may be more")
+            out["note"] = (
+                f"count is the failures found before the limit of {limit}; there may be more"
+            )
         return out
 
     @tool
