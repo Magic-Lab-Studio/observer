@@ -37,6 +37,7 @@ and write down what was learned or changed. Keep entries short.
 | 13 | Cost per outcome, not per token | done | 13a, owned capacity, cost per merged change and its rework (API and `/costs` card) |
 | 14 | Gate funnel and critical path | done | funnel, critical path, time budgets; bed check `--check 14` (funnel) |
 | 15 | A turn the user stopped is cancelled, not failed | done | #89 (outcome), #126 (step counts everywhere, rubric `manitos_turn@3`) |
+| 16 | Correlation ids as search; every trace tagged with its version | API built, not in the dashboard | this branch; see "Step 16" below |
 
 ## Step 1: health vs quality
 
@@ -518,6 +519,28 @@ is `cancelled`, not `failed`.
   row and is now in the table (#89, #126). Step 11 has only the JSONL source: Loki and Azure are
   not built. The first slice of 11 (`observer-ingest --dry-run`, which prints the traces and sends
   nothing) is in #90 with tests in `backend/tests/test_event_ingest.py`.
+- 2026-12-17: step 16 in the API. Learned: the ids must be read from what the capture mode stored,
+  not from what was sent, or a redacted conversation id comes back as a search key; and a span the
+  backend refused as a conflict must not name a job either.
+
+## Step 16: correlation ids and versions
+
+Problem: a failure is usually reported with an id another system logged (a worker's job, a
+pipeline run, a chat conversation), and a trace is only useful when it says which version produced
+it. Both lived inside span attributes, where no query reached them; only runs carried a version.
+
+- **Built (2026-12-17):** table `trace_correlations` (migration `20261217_correlations`), filled at
+  ingestion on every path (generic, single, import, the envelope behind Manitos, OTLP and events)
+  from what was stored after the capture mode, with a closed key set (`app/correlation.py`):
+  `job_id`, `run_id`, `conversation_id`; `vcs.commit` (or OpenTelemetry `vcs.ref.head.revision`),
+  `vcs.branch`, `service.version`, and `observer.build`, the Observer build that stored it.
+- `GET /v1/traces/?correlation_id=` matches the trace id, its session or turn, a dataset run that
+  checked it, or a recorded id; `?version=` a commit (short and full hashes match from 7
+  characters), branch, service version or Observer build. Each trace in the list and
+  `GET /v1/traces/{id}` carry `correlation` and `version`.
+- Not done: the dashboard and the MCP tools do not use it yet; links out to external logs; traces
+  stored before the migration have no rows (they are still found by id, session, turn and run).
+- Tests: `backend/tests/test_trace_correlation.py` (9).
 
 ## Later
 
@@ -532,10 +555,9 @@ Not scheduled; recorded here because the text above refers to this section.
   conversation (today: `session.id` only).
 - Privacy per field: an allow-list of attributes, redaction or hashing per field, metadata only by
   default and content capture per environment.
-- Correlation ids as first-class search (`job_id`, `run_id`, `conversation_id`, `trace_id`) with
-  links out to external logs.
+- Links out to external logs from a correlation id (the search itself is step 16).
 - An embeddable trace viewer (web component or iframe with a deep link to one turn).
 - Export to OTLP and Langfuse, and full OpenTelemetry `gen_ai.*` conventions on export.
 - Alert delivery to Slack and Teams (webhooks), beyond desktop notifications.
-- Tag every trace with the version (git SHA, manifest hash, branch), not only runs.
+- A manifest hash as a version key (step 16 tags commit, branch, service version and build).
 - The SQLite foreign keys and WAL are enabled per connection since 2026-10-17; the LLM judge should become an explicit opt-in.
