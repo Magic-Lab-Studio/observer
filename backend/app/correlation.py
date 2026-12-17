@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import build_info
-from app.models.trace import Trace, TraceCorrelation
+from app.models.trace import Span, Trace, TraceCorrelation
 
 ALIASES: dict[str, tuple[str, ...]] = {
     "job_id": ("job_id", "job.id"),
@@ -47,6 +47,7 @@ MAX_VALUE = 255
 # A trace naming hundreds of jobs is not a correlation, it is data: keep the first few per key.
 MAX_VALUES_PER_KEY = 20
 _LOWERCASE = {"vcs.commit", "observer.build"}
+REDACTED_MARK = "[REDACTED:"  # app.capture.redact_text and redact_json
 
 
 def _clean(key: str, raw: Any) -> str | None:
@@ -54,6 +55,9 @@ def _clean(key: str, raw: Any) -> str | None:
         return None
     value = str(raw).strip()
     if not value or len(value) > MAX_VALUE or any(ord(c) < 32 for c in value):
+        return None
+    if REDACTED_MARK in value:
+        # the capture mode masked it (all or part): it is no longer the id another system logged
         return None
     return value.lower() if key in _LOWERCASE else value
 
@@ -109,6 +113,46 @@ async def record_correlations(
         counts[key] = counts.get(key, 0) + 1
         session.add(TraceCorrelation(trace_id=trace.id, key=key, value=value))
     await session.flush()
+
+
+async def rebuild_correlations(session: AsyncSession, trace_ids: list[str]) -> int:
+    """Re-derive the correlations of ``trace_ids`` from what is stored now, after the capture
+    mode was re-applied to it (privacy ``enforce``). A value the new mode redacted or dropped
+    stops being a correlation and its row is deleted; a masked value (``[REDACTED:…]``) is never
+    one, as at ingestion. ``observer.build`` is kept: it says which build stored the trace, not
+    what the trace carried. Returns the number of rows deleted or added."""
+    changed = 0
+    for trace_id in trace_ids:
+        trace = await session.get(Trace, trace_id)
+        if trace is None:
+            continue
+        spans = await session.execute(
+            select(Span.attributes, Span.meta).where(Span.trace_id == trace_id)
+        )
+        sources: list[dict | None] = [trace.meta]
+        for row in spans:
+            sources += [row.attributes, row.meta]
+        want = extract(sources, build=None)
+        rows = (
+            await session.execute(
+                select(TraceCorrelation).where(
+                    TraceCorrelation.trace_id == trace_id,
+                    TraceCorrelation.key != "observer.build",
+                )
+            )
+        ).scalars()
+        have: set[tuple[str, str]] = set()
+        for row in rows:
+            if (row.key, row.value) in want:
+                have.add((row.key, row.value))
+            else:
+                await session.delete(row)
+                changed += 1
+        for key, value in sorted(want - have):
+            session.add(TraceCorrelation(trace_id=trace_id, key=key, value=value))
+            changed += 1
+    await session.flush()
+    return changed
 
 
 async def correlations_for(

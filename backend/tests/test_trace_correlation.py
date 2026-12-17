@@ -219,3 +219,38 @@ def test_the_migration_creates_the_table(tmp_path, monkeypatch):
         indexes = {row[1] for row in conn.execute("pragma index_list(trace_correlations)")}
     assert {"id", "trace_id", "key", "value"} <= columns
     assert {"ix_trace_correlations_value", "ix_trace_correlations_trace_id"} <= indexes
+
+
+@pytest.mark.anyio
+async def test_enforcing_a_stricter_mode_removes_a_sensitive_correlation(client, db_session, build):
+    # PR #127 review (P1): ingested in full, the email was a second plaintext copy in
+    # trace_correlations, and enforce rewrote spans and metadata but not those rows.
+    await client.put("/v1/privacy/projects/manitos", json={"capture_mode": "full"})
+    payload = _envelope(key="e", conversation_id="ana@example.com", job_id="job-11")
+    assert (await client.post("/v1/ingest/manitos/traces", json=payload)).status_code == 200
+    trace_id = payload["trace"]["id"]
+    assert await _find(client, correlation_id="ana@example.com") == [trace_id]
+
+    await client.put("/v1/privacy/projects/manitos", json={"capture_mode": "redacted"})
+    done = await client.post("/v1/privacy/projects/manitos/enforce", json={"confirm": True})
+    assert done.status_code == 200, done.text
+    assert done.json()["correlations_changed"] == 1
+
+    assert await _find(client, correlation_id="ana@example.com") == []
+    trace = (await client.get(f"/v1/traces/{trace_id}")).json()
+    assert "ana@example.com" not in str(trace)
+    assert trace["correlation"] == {"job_id": ["job-11"]}
+    assert trace["version"] == {"observer.build": [build]}
+    db_session.expire_all()
+    values = (await db_session.execute(select(TraceCorrelation.value))).scalars().all()
+    assert not any("ana@example.com" in v or "REDACTED" in v for v in values)
+
+
+@pytest.mark.anyio
+async def test_a_value_the_capture_mode_masked_is_not_an_id(client, db_session, build):
+    await client.put("/v1/privacy/projects/manitos", json={"capture_mode": "redacted"})
+    payload = _envelope(key="f", conversation_id="ana@example.com", run_id="run de ana@example.com")
+    assert (await client.post("/v1/ingest/manitos/traces", json=payload)).status_code == 200
+
+    rows = (await db_session.execute(select(TraceCorrelation.key))).scalars().all()
+    assert rows == ["observer.build"]
