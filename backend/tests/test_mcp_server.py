@@ -347,6 +347,36 @@ async def test_a_stopped_turn_is_not_a_failed_trace_and_a_failure_says_why(clien
 
 
 @pytest.mark.anyio
+async def test_cancelled_turns_do_not_hide_an_older_failure(client, db_session):
+    # PR #126 review: the newest `limit` error traces were all cancelled, the tool has no offset,
+    # so it answered count 0 while a real failure sat on the next page
+    real = await _trace(db_session, status="error")
+    real.created_at = datetime.now(timezone.utc) - timedelta(hours=2)
+    stopped = []
+    for n in range(3):
+        trace = await _trace(db_session, status="error")
+        trace.created_at = datetime.now(timezone.utc) - timedelta(minutes=n)
+        db_session.add(
+            Span(
+                trace_id=trace.id,
+                name="turn.end_cause",
+                span_type="event",
+                start_time=datetime.now(timezone.utc),
+                status="ok",
+                attributes={"end_cause": "cancelled"},
+            )
+        )
+        stopped.append(trace.id)
+    await db_session.commit()
+    server, _ = await _session(client)
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        out = await _call(session, "list_failed_traces", limit=2)
+    assert [t["id"] for t in out["traces"]] == [real.id]
+    assert out["count"] == 1 and out["complete"] is True
+    assert not set(stopped) & {t["id"] for t in out["traces"]}
+
+
+@pytest.mark.anyio
 async def test_failed_list_stops_at_its_limit_and_says_it_is_not_complete(client, db_session):
     for _ in range(3):
         await _trace(db_session, status="error")
