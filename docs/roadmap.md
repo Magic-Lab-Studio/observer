@@ -37,7 +37,7 @@ and write down what was learned or changed. Keep entries short.
 | 13 | Cost per outcome, not per token | done | 13a, owned capacity, cost per merged change and its rework (API and `/costs` card) |
 | 14 | Gate funnel and critical path | done | funnel, critical path, time budgets; bed check `--check 14` (funnel) |
 | 15 | A turn the user stopped is cancelled, not failed | done | #89 (outcome), #126 (step counts everywhere, rubric `manitos_turn@3`) |
-| 16 | Correlation ids as search; every trace tagged with its version | API built, not in the dashboard | this branch; see "Step 16" below |
+| 16 | Correlation ids as search; every trace tagged with its version | API built, not in the dashboard | #127; see "Step 16" below |
 
 ## Step 1: health vs quality
 
