@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.capture import apply_capture, capture_mode
+from app.correlation import record_correlations
 from app.cost import fill_span_cost
 from app.db import DbSession
 from app.models.ingestion import IngestionReceipt
@@ -447,6 +448,10 @@ async def apply_envelope(
     await session.flush()
     for incoming in payload.spans:
         materialized[incoming.id].parent_span_id = incoming.parent_id
+    sources: list[dict | None] = [trace.meta]
+    for values in values_by_id.values():
+        sources += [values.get("attributes"), values.get("meta")]
+    await record_correlations(session, trace, sources)
 
     response = ManitOSIngestResponse(
         idempotency_key=payload.idempotency_key,

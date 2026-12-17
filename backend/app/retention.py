@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.models.alerts import AlertEvent
 from app.models.evaluation import Evaluation
 from app.models.ingestion import IngestionReceipt
-from app.models.trace import Span, Trace
+from app.models.trace import Span, Trace, TraceCorrelation
 
 logger = logging.getLogger("observatory.retention")
 
@@ -47,6 +47,9 @@ async def purge_older_than(
     old_traces = select(Trace.id).where(Trace.created_at < cutoff)
     evaluations = await session.execute(
         delete(Evaluation).where(Evaluation.trace_id.in_(old_traces))
+    )
+    await session.execute(
+        delete(TraceCorrelation).where(TraceCorrelation.trace_id.in_(old_traces))
     )
     spans = await session.execute(delete(Span).where(Span.trace_id.in_(old_traces)))
     traces = await session.execute(delete(Trace).where(Trace.created_at < cutoff))
