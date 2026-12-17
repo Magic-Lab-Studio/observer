@@ -5,7 +5,17 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
 
 from app.models import Base
@@ -36,6 +46,9 @@ class Trace(Base):
 
     # Relationships
     spans = relationship("Span", back_populates="trace", cascade="all, delete-orphan")
+    correlations = relationship(
+        "TraceCorrelation", back_populates="trace", cascade="all, delete-orphan"
+    )
 
 
 class Span(Base):
@@ -67,3 +80,29 @@ class Span(Base):
 
     # Relationships
     trace = relationship("Trace", back_populates="spans")
+
+
+class TraceCorrelation(Base):
+    """One correlation id or version a trace carries (roadmap step 16).
+
+    Keys form a closed set (``app.correlation.KEYS``): ``job_id``, ``run_id`` and
+    ``conversation_id`` find a trace from the id another system logged; ``vcs.commit``,
+    ``vcs.branch`` and ``service.version`` say which version of the agent produced it, and
+    ``observer.build`` which build of the Observer stored it. Read from what was stored (after the
+    capture mode), never from fields the capture mode dropped.
+    """
+
+    __tablename__ = "trace_correlations"
+    __table_args__ = (
+        UniqueConstraint("trace_id", "key", "value", name="uq_trace_correlation"),
+        Index("ix_trace_correlations_value", "value"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    trace_id = Column(
+        String(36), ForeignKey("traces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    key = Column(String(32), nullable=False)
+    value = Column(String(255), nullable=False)
+
+    trace = relationship("Trace", back_populates="correlations")

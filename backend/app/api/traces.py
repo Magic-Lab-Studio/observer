@@ -10,12 +10,19 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.capture import apply_capture, capture_mode
+from app.correlation import (
+    CORRELATION_KEYS,
+    VERSION_KEYS,
+    correlations_for,
+    record_correlations,
+    split,
+)
 from app.cost import fill_span_cost
 from app.critical_path import critical_path
 from app.db import DbSession
@@ -38,7 +45,8 @@ from app.limits import (
 from app.loop_detection import min_repeats, repeated_calls
 from app.metrics_core import load_signals_for
 from app.models.evaluation import Evaluation
-from app.models.trace import Span, Trace
+from app.models.runs import RunResult
+from app.models.trace import Span, Trace, TraceCorrelation
 from app.outcomes import turn_outcome
 from app.ratelimit import limiter
 from app.trace_summary import fill_trace_identity, refresh_trace_summary
@@ -168,6 +176,10 @@ class TraceResponse(BaseModel):
     created_at: datetime
     # how the turn ended (observer.agent.v1); filled in trace listings
     outcome: str | None = None
+    # step 16: the ids other systems know this trace by (job_id, run_id, conversation_id) and the
+    # version that produced it (vcs.commit, vcs.branch, service.version, observer.build)
+    correlation: dict[str, list[str]] = Field(default_factory=dict)
+    version: dict[str, list[str]] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
@@ -266,6 +278,7 @@ async def create_trace(
 
     # Add spans
     mode = await capture_mode(session, trace.project_id, "full")
+    sources: list[dict | None] = [trace.meta]
     for span_data in trace_data.spans:
         span_end = to_datetime(span_data.end_time)
         captured = apply_capture(
@@ -292,8 +305,10 @@ async def create_trace(
             meta=captured[3],
         )
         session.add(span)
+        sources += [captured[2], captured[3]]
 
     await session.flush()
+    await record_correlations(session, trace, sources)
 
     # Broadcast new trace via WebSocket
     await manager.broadcast({
@@ -417,9 +432,16 @@ async def _ingest_trace_group(
         rows = await session.execute(select(Span).where(Span.id.in_(ids)))
         stored = {str(span.id): span for span in rows.scalars()}
 
+    sources: list[dict | None] = [trace.meta]
     for span_data in spans:
         values = _span_values(span_data, mode)
         existing = stored.get(span_data.id) if span_data.id else None
+        if existing is None or (
+            str(existing.trace_id) == trace_id
+            and (existing.end_time is None or _same_span(existing, values))
+        ):
+            # what is stored: a conflicting span leaves nothing behind, so it names nothing
+            sources += [values.get("attributes"), values.get("meta")]
         if existing is None:
             span = Span(id=span_data.id or str(uuid.uuid4()), trace_id=trace_id, **values)
             session.add(span)
@@ -440,6 +462,7 @@ async def _ingest_trace_group(
             logger.info("span %s is already finished; a different version was ignored", existing.id)
 
     await refresh_trace_summary(session, trace)
+    await record_correlations(session, trace, sources)
     return trace
 
 
@@ -496,6 +519,55 @@ async def create_traces_batch(
     return traces
 
 
+def _correlation_match(value: str) -> Any:
+    tagged = select(TraceCorrelation.trace_id).where(
+        TraceCorrelation.key.in_(CORRELATION_KEYS), TraceCorrelation.value == value
+    )
+    checked = select(RunResult.trace_id).where(
+        RunResult.run_id == value, RunResult.trace_id.is_not(None)
+    )
+    ids = {value}
+    mapped = trace_lookup_id(value)
+    if mapped:
+        ids.add(mapped)
+    return or_(
+        Trace.id.in_(ids),
+        Trace.session_id == value,
+        Trace.turn_id == value,
+        Trace.id.in_(checked),
+        Trace.id.in_(tagged),
+    )
+
+
+def _version_match(value: str) -> Any:
+    lowered = value.lower()
+    commit_keys = ("vcs.commit", "observer.build")
+    conditions = [TraceCorrelation.key.in_(VERSION_KEYS) & (TraceCorrelation.value == value)]
+    if len(lowered) >= 7 and all(c in "0123456789abcdef" for c in lowered):
+        # a short hash finds the full one and the other way round, as the cost per change does
+        conditions.append(
+            TraceCorrelation.key.in_(commit_keys)
+            & (
+                TraceCorrelation.value.startswith(lowered, autoescape=True)
+                | (
+                    (func.length(TraceCorrelation.value) >= 7)
+                    & (
+                        func.substr(lowered, 1, func.length(TraceCorrelation.value))
+                        == TraceCorrelation.value
+                    )
+                )
+            )
+        )
+    return Trace.id.in_(select(TraceCorrelation.trace_id).where(or_(*conditions)))
+
+
+def _with_correlations(
+    response: TraceResponse, pairs: dict[str, list[str]] | None
+) -> TraceResponse:
+    correlation, version = split(pairs)
+    return response.model_copy(update={"correlation": correlation, "version": version})
+
+
 @router.get("/", response_model=TraceListResponse)
 async def list_traces(
     session_id: str | None = Query(None),
@@ -505,11 +577,19 @@ async def list_traces(
     service_instance_id: str | None = Query(None),
     status: str | None = Query(None),
     search: str | None = Query(None),
+    correlation_id: str | None = Query(None, max_length=255),
+    version: str | None = Query(None, max_length=255),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     session: AsyncSession = DbSession,
 ) -> dict:
-    """List traces with optional filtering and server-side search."""
+    """List traces with optional filtering and server-side search.
+
+    ``correlation_id`` finds the traces another system's id names: the trace id itself, its
+    session (conversation) or turn, a dataset run that checked it, or a ``job_id``, ``run_id`` or
+    ``conversation_id`` its spans carried. ``version`` keeps the traces a version produced: a
+    commit (a short and a full hash match from 7 characters), a branch, a ``service.version`` or
+    the Observer build that stored them."""
     base_query = select(Trace)
 
     if session_id:
@@ -533,6 +613,12 @@ async def list_traces(
     if search:
         base_query = base_query.where(Trace.name.ilike(f"%{search}%"))
 
+    if correlation_id and correlation_id.strip():
+        base_query = base_query.where(_correlation_match(correlation_id.strip()))
+
+    if version and version.strip():
+        base_query = base_query.where(_version_match(version.strip()))
+
     # Get total count
     count_query = select(func.count()).select_from(base_query.subquery())
     total = (await session.execute(count_query)).scalar() or 0
@@ -543,8 +629,11 @@ async def list_traces(
     traces = list(result.scalars().all())
     signals = await load_signals_for(session, [t.id for t in traces])
     outcomes = {s.trace_id: s.outcome for s in signals}
+    tagged = await correlations_for(session, [str(t.id) for t in traces])
     listed = [
-        TraceResponse.model_validate(t).model_copy(update={"outcome": outcomes.get(str(t.id))})
+        _with_correlations(TraceResponse.model_validate(t), tagged.get(str(t.id))).model_copy(
+            update={"outcome": outcomes.get(str(t.id))}
+        )
         for t in traces
     ]
 
@@ -677,7 +766,7 @@ async def export_traces(
 async def get_trace(
     trace_id: str,
     session: AsyncSession = DbSession,
-) -> Trace:
+) -> TraceResponse:
     """Get a trace by ID."""
     valid_id = await _resolve_trace_id(session, trace_id)
 
@@ -688,7 +777,8 @@ async def get_trace(
     if not trace:
         raise HTTPException(status_code=404, detail="Trace not found")
 
-    return trace
+    tagged = await correlations_for(session, [str(trace.id)])
+    return _with_correlations(TraceResponse.model_validate(trace), tagged.get(str(trace.id)))
 
 
 @router.get("/{trace_id}/spans", response_model=list[SpanResponse])
@@ -927,6 +1017,7 @@ async def import_traces(
         await session.flush()
 
         mode = await capture_mode(session, trace.project_id, "full")
+        sources: list[dict | None] = [trace.meta]
         for span_data in trace_data.spans:
             span_start = to_datetime(span_data.start_time)
             span_end = to_datetime(span_data.end_time)
@@ -953,7 +1044,10 @@ async def import_traces(
                 meta=captured[3],
             )
             session.add(span)
+            sources += [captured[2], captured[3]]
 
+        await session.flush()
+        await record_correlations(session, trace, sources)
         trace_ids.append(str(trace.id))
 
     return {"imported": len(import_data.traces), "trace_ids": trace_ids}

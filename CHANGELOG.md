@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Find a trace by another system's id, and see which version produced it
+
+- Added: `GET /v1/traces/?correlation_id=` finds the traces a job id, run id, conversation id,
+  trace id, session, turn or dataset run names; `?version=` keeps the traces a commit (short or
+  full hash), branch, `service.version` or Observer build produced.
+- Added: each trace in that list and `GET /v1/traces/{id}` carry `correlation` and `version`.
+  They are read at ingestion from what the capture mode stored (`app/correlation.py`, a closed key
+  set), and `observer.build` records which build of the Observer stored the trace.
+- Migration `20261217_correlations` adds the table `trace_correlations`. Traces stored before it
+  carry no rows; they are still found by their id, session, turn and dataset runs.
+
 ### The backend wheel carries its migrations
 
 `magic-lab-observer-backend` 0.3.0 shipped no Alembic migrations, so a backend installed with pip

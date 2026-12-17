@@ -20,6 +20,7 @@ from app.capture import (
     default_mode,
     has_sensitive_patterns,
 )
+from app.correlation import rebuild_correlations
 from app.db import DbSession
 from app.models.settings import ProjectSetting
 from app.models.trace import Span, Trace
@@ -164,14 +165,23 @@ async def enforce_mode(
         traces = (
             await session.execute(select(Trace).where(Trace.project_id == project_id))
         ).scalars()
+        trace_ids = []
         for trace in traces:
+            trace_ids.append(str(trace.id))
             _, _, _, meta = apply_capture(mode, meta=trace.meta)
             if meta != trace.meta:
                 trace.meta = meta
+        await session.flush()
+        # the search keys (step 16) were copied from spans and metadata at ingestion: derive them
+        # again from what the new mode left, or a redacted id stays searchable and in every answer
+        correlations = await rebuild_correlations(session, trace_ids)
+    else:
+        correlations = 0
     await session.flush()
     return {
         "project_id": project_id,
         "capture_mode": mode,
         "spans_scanned": scanned,
         "spans_changed": changed,
+        "correlations_changed": correlations,
     }

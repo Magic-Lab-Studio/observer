@@ -356,3 +356,37 @@ async def test_failed_list_stops_at_its_limit_and_says_it_is_not_complete(client
         out = await _call(session, "list_failed_traces", limit=2)
     assert out["count"] == 2 and out["complete"] is False and "may be more" in out["note"]
     assert len(out["traces"]) == 2
+
+
+@pytest.mark.anyio
+async def test_overview_says_which_build_runs_and_since_when(client):
+    server, _ = await _session(client)
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        overview = await _call(session, "observer_overview", hours=6)
+    build = overview["server"]
+    assert set(build) >= {"package_version", "commit", "started_at", "stale_sources"}
+    assert build["started_at"].endswith("+00:00")
+    assert overview["backend"]["version"] == "0.3.0"
+    assert build["stale_sources"] == [] and overview["warnings"] == []
+
+
+@pytest.mark.anyio
+async def test_a_server_older_than_its_source_says_to_reconnect(client, monkeypatch):
+    # the process started before the files on disk changed: the case of the cancelled-turn fix
+    monkeypatch.setattr(
+        mcp_server, "_PROCESS_STARTED", datetime(2000, 1, 1, tzinfo=timezone.utc)
+    )
+    server, _ = await _session(client)
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        overview = await _call(session, "observer_overview", hours=6)
+    assert overview["server"]["stale_sources"]
+    assert any("/mcp" in warning for warning in overview["warnings"])
+
+
+@pytest.mark.anyio
+async def test_a_backend_of_another_version_says_to_reconnect(client, monkeypatch):
+    monkeypatch.setattr(mcp_server, "_package_version", lambda: "9.9.9")
+    server, _ = await _session(client)
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        overview = await _call(session, "observer_overview", hours=6)
+    assert any("9.9.9" in w and "0.3.0" in w and "/mcp" in w for w in overview["warnings"])
