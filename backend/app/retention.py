@@ -48,9 +48,7 @@ async def purge_older_than(
     evaluations = await session.execute(
         delete(Evaluation).where(Evaluation.trace_id.in_(old_traces))
     )
-    await session.execute(
-        delete(TraceCorrelation).where(TraceCorrelation.trace_id.in_(old_traces))
-    )
+    await session.execute(delete(TraceCorrelation).where(TraceCorrelation.trace_id.in_(old_traces)))
     spans = await session.execute(delete(Span).where(Span.trace_id.in_(old_traces)))
     traces = await session.execute(delete(Trace).where(Trace.created_at < cutoff))
     receipts = await session.execute(

@@ -95,8 +95,12 @@ async def test_a_job_id_from_span_attributes_finds_its_trace_and_no_other(client
 
 @pytest.mark.anyio
 async def test_the_envelope_path_records_run_and_version_and_a_short_hash_finds_it(client, build):
-    payload = _envelope(key="a", meta={"vcs.commit": FULL.upper()}, run_id="nightly-3",
-                        **{"vcs.ref.head.name": "main", "service.version": "1.4.0"})
+    payload = _envelope(
+        key="a",
+        meta={"vcs.commit": FULL.upper()},
+        run_id="nightly-3",
+        **{"vcs.ref.head.name": "main", "service.version": "1.4.0"},
+    )
     assert (await client.post("/v1/ingest/manitos/traces", json=payload)).status_code == 200
     other = _envelope(key="b", session_id="sess-2")
     assert (await client.post("/v1/ingest/manitos/traces", json=other)).status_code == 200
@@ -141,8 +145,9 @@ async def test_trace_id_session_turn_and_dataset_run_are_correlation_ids_too(
     run = DatasetRun(dataset_id=dataset.id, version={"commit": FULL})
     db_session.add(run)
     await db_session.flush()
-    db_session.add(RunResult(run_id=run.id, item_id="i1", trace_id=trace_id, status="pass",
-                             checks={}))
+    db_session.add(
+        RunResult(run_id=run.id, item_id="i1", trace_id=trace_id, status="pass", checks={})
+    )
     await db_session.commit()
 
     for value in (trace_id, "conv-77", "turn-c", run.id):
