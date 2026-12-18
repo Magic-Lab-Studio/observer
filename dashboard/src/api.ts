@@ -76,6 +76,8 @@ export const api = {
     environment?: string;
     session_id?: string;
     service_instance_id?: string;
+    correlation_id?: string;
+    version?: string;
   } = {}): Promise<TraceListResponse> {
     const qs = new URLSearchParams();
     if (params.limit) qs.set('limit', String(params.limit));
@@ -86,6 +88,8 @@ export const api = {
     if (params.environment) qs.set('environment', params.environment);
     if (params.session_id) qs.set('session_id', params.session_id);
     if (params.service_instance_id) qs.set('service_instance_id', params.service_instance_id);
+    if (params.correlation_id) qs.set('correlation_id', params.correlation_id);
+    if (params.version) qs.set('version', params.version);
     const query = qs.toString();
     return request(`/v1/traces/${query ? `?${query}` : ''}`);
   },

@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useFilters } from '../context';
 import type { Trace } from '../types';
 import OutcomeChip from '../components/OutcomeChip';
 import { Chip, EmptyState, ErrorState, Icon, Segmented, Skeleton, StatusDot } from '../components/ui';
 import { fmtInt, fmtMs, shortId, stageLabel, stageTimings, timeAgo, traceDurationMs } from '../helpers/format';
+import { listFilters, versionSummary, withListFilters } from '../helpers/correlation';
 import { t } from '../i18n';
 
 const LIMIT = 25;
@@ -31,6 +32,25 @@ function Traces() {
   const [envFilter, setEnvFilter] = useState('');
   const [sessionFilter, setSessionFilter] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
+  // Step 16: a correlation id or a version, kept in the URL so the trace detail can link here.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const fromUrl = listFilters(location.search);
+  const [correlationFilter, setCorrelationFilter] = useState(fromUrl.correlation_id);
+  const [versionFilter, setVersionFilter] = useState(fromUrl.version);
+
+  useEffect(() => {
+    const f = listFilters(location.search);
+    setCorrelationFilter(f.correlation_id);
+    setVersionFilter(f.version);
+  }, [location.search]);
+
+  const setPairFilter = (correlation_id: string, version: string) => {
+    setCorrelationFilter(correlation_id);
+    setVersionFilter(version);
+    const q = withListFilters(location.search, { correlation_id, version });
+    navigate({ search: q ? `?${q}` : '' }, { replace: true });
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 300);
@@ -47,6 +67,8 @@ function Traces() {
         project_id: projectFilter.trim() || undefined,
         environment: envFilter || undefined,
         session_id: sessionFilter.trim() || undefined,
+        correlation_id: correlationFilter.trim() || undefined,
+        version: versionFilter.trim() || undefined,
       });
       setTraces(data.traces);
       setTotal(data.total);
@@ -56,7 +78,7 @@ function Traces() {
     } finally {
       setLoading(false);
     }
-  }, [status, debouncedSearch, projectFilter, envFilter, sessionFilter]);
+  }, [status, debouncedSearch, projectFilter, envFilter, sessionFilter, correlationFilter, versionFilter]);
 
   useEffect(() => { setPage(0); void fetchTraces(0); }, [fetchTraces]);
 
@@ -67,6 +89,7 @@ function Traces() {
 
   const maxDur = Math.max(1, ...traces.map((t) => traceDurationMs(t) ?? 0));
   const pages = Math.max(1, Math.ceil(total / LIMIT));
+  const versionTitle = t('Versión');
 
   return (
     <div className="space-y-4">
@@ -93,6 +116,12 @@ function Traces() {
           onChange={(e) => setProjectFilter(e.target.value)} className={`${inputCls} w-32`} />
         <input type="text" aria-label={t("Session filter")} placeholder={t("ID de sesión")} value={sessionFilter}
           onChange={(e) => setSessionFilter(e.target.value)} className={`${inputCls} w-44 font-mono`} />
+        <input type="text" aria-label={t("Filtro por id de correlación")} placeholder={t("ID de trabajo, ejecución…")} value={correlationFilter}
+          title={t("Un id que registró otro sistema: trabajo, ejecución, conversación, sesión, turno o la propia traza")}
+          onChange={(e) => setPairFilter(e.target.value, versionFilter)} className={`${inputCls} w-48 font-mono`} />
+        <input type="text" aria-label={t("Filtro por versión")} placeholder={t("Commit, rama o versión")} value={versionFilter}
+          title={t("Commit (desde 7 caracteres), rama, versión del servicio o build del Observer")}
+          onChange={(e) => setPairFilter(correlationFilter, e.target.value)} className={`${inputCls} w-44 font-mono`} />
       </div>
 
       {error ? <ErrorState message={error} onRetry={() => void fetchTraces(page * LIMIT)} /> : (
@@ -120,13 +149,17 @@ function Traces() {
                 const d = traceDurationMs(t);
                 const ts = topStage(t);
                 const slow = d != null && d > 20000;
+                const ver = versionSummary(t.version);
                 return (
                   <tr key={t.id} className={`group hover:bg-panel-2 ${newIds.has(t.id) ? 'flash-row' : ''}`}>
                     <td className="py-2.5 pl-4"><StatusDot status={t.status} /></td>
                     <td className="px-3 py-2.5">
                       <Link to={`/traces/${t.id}`} className="font-medium text-ink hover:text-accent">{t.name}</Link>
                       <OutcomeChip outcome={t.outcome} />
-                      <div className="font-mono text-[11px] text-faint">{shortId(t.turn_id, 12)}</div>
+                      <div className="font-mono text-[11px] text-faint">
+                        {shortId(t.turn_id, 12)}
+                        {ver && <span title={versionTitle}> · {ver}</span>}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5">{t.environment ? <Chip>{t.environment}</Chip> : <span className="text-faint">–</span>}</td>
                     <td className="max-w-[180px] truncate px-3 py-2.5 font-mono text-dim" title={t.session_id ?? undefined}>{(t.session_id ?? '–').replace(/^session_\d{8}_/, '')}</td>

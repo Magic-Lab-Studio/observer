@@ -20,6 +20,10 @@ export interface Trace {
   created_at: string;
   /** How the turn ended (agent contract observer.agent.v1); filled in trace listings. */
   outcome?: string | null;
+  /** Roadmap step 16: ids other systems logged (job_id, run_id, conversation_id), one list per key. */
+  correlation?: Record<string, string[]>;
+  /** Roadmap step 16: what produced it (vcs.commit, vcs.branch, service.version, observer.build). */
+  version?: Record<string, string[]>;
 }
 
 export interface Span {
