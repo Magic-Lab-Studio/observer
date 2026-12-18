@@ -420,3 +420,56 @@ async def test_a_backend_of_another_version_says_to_reconnect(client, monkeypatc
     async with create_connected_server_and_client_session(server._mcp_server) as session:
         overview = await _call(session, "observer_overview", hours=6)
     assert any("9.9.9" in w and "0.3.0" in w and "/mcp" in w for w in overview["warnings"])
+
+
+@pytest.mark.anyio
+async def test_traces_are_found_by_correlation_id_and_version_and_carry_both(client):
+    """Roadmap step 16 in the MCP: an agent holding a job id or a commit finds the trace."""
+    import uuid
+
+    commit = "4f2c9a81d0b3e5f67a8c9d0e1f2a3b4c5d6e7f80"
+    mine, other = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def span(trace_id, **attributes):
+        now = datetime.now(timezone.utc).timestamp()
+        return {
+            "id": str(uuid.uuid4()),
+            "trace_id": trace_id,
+            "name": "agent.step",
+            "span_type": "generic",
+            "start_time": now,
+            "end_time": now + 1,
+            "status": "ok",
+            "attributes": attributes,
+        }
+
+    spans = [span(mine, job_id="job-42", **{"vcs.commit": commit}), span(other, job_id="job-7")]
+    assert (await client.post("/v1/traces/batch", json={"spans": spans})).status_code == 200
+    server, _ = await _session(client)
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        by_job = await _call(session, "list_traces", correlation_id="job-42")
+        by_commit = await _call(session, "list_traces", version=commit[:7])
+        detail = await _call(session, "get_trace", trace_id=mine)
+    assert [t["id"] for t in by_job["traces"]] == [mine]
+    assert [t["id"] for t in by_commit["traces"]] == [mine]
+    row = by_job["traces"][0]
+    assert row["correlation"] == {"job_id": ["job-42"]}
+    assert row["version"]["vcs.commit"] == [commit]
+    assert detail["correlation"] == {"job_id": ["job-42"]}
+    assert detail["version"]["vcs.commit"] == [commit]
+
+
+def test_correlation_pairs_are_single_line_and_bounded():
+    from app.ops.mcp_server import trace_row
+
+    row = trace_row(
+        {
+            "id": "t",
+            "correlation": {"job_id": ["a\nb", *[f"j{i}" for i in range(40)]], "x" * 300: ["v"]},
+            "version": "not a mapping",
+        }
+    )
+    assert row["correlation"]["job_id"][0] == "a b"
+    assert len(row["correlation"]["job_id"]) == 20
+    assert all(len(k) <= 60 for k in row["correlation"])
+    assert row["version"] == {}

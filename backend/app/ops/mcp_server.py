@@ -216,6 +216,24 @@ def _ms(start: str | None, end: str | None) -> float | None:
     return round(delta.total_seconds() * 1000.0, 1)
 
 
+MAX_PAIR_KEYS = 12
+MAX_PAIR_VALUES = 20
+
+
+def _pairs(value: Any) -> dict[str, list[str]]:
+    """A trace's correlation ids or version keys (step 16), single-line and bounded."""
+    if not isinstance(value, Mapping):
+        return {}
+    out: dict[str, list[str]] = {}
+    for key, values in list(value.items())[:MAX_PAIR_KEYS]:
+        if not isinstance(values, list):
+            continue
+        texts = [safe_text(v, 128) for v in values[:MAX_PAIR_VALUES] if isinstance(v, str)]
+        if texts:
+            out[safe_text(key, 60)] = texts
+    return out
+
+
 def trace_row(trace: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": trace.get("id"),
@@ -225,6 +243,8 @@ def trace_row(trace: Mapping[str, Any]) -> dict[str, Any]:
         "environment": trace.get("environment"),
         "created_at": trace.get("created_at"),
         "duration_ms": _ms(trace.get("start_time"), trace.get("end_time")),
+        "correlation": _pairs(trace.get("correlation")),
+        "version": _pairs(trace.get("version")),
     }
 
 
@@ -413,15 +433,24 @@ def build_server(reader: ObserverReader) -> FastMCP:
         environment: str | None = None,
         project_id: str | None = None,
         search: str | None = None,
+        correlation_id: str | None = None,
+        version: str | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
-        """Recent traces, newest first (status: ok | error). Metadata only."""
+        """Recent traces, newest first (status: ok | error). Metadata only.
+
+        correlation_id finds the traces another system named: a job, a run, a conversation, a
+        session or turn, or the trace id itself. version finds the traces a commit (short or
+        full hash), branch, service version or Observer build produced. Each trace carries its
+        correlation ids and version keys."""
         data = await reader.get(
             "/v1/traces/",
             status=status,
             environment=environment,
             project_id=project_id,
             search=search,
+            correlation_id=correlation_id,
+            version=version,
             limit=max(1, min(limit, MAX_ROWS)),
         )
         return {"traces": [trace_row(t) for t in data.get("traces", [])]}
