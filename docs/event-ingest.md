@@ -103,6 +103,9 @@ spans:
 |---|---|
 | `--mapping` | the YAML mapping |
 | `--from` | a JSONL file, or `-` for standard input; blank lines are skipped and lines that are not JSON are counted in `bad_lines` |
+| `--loki-url`, `--loki-query` | instead of `--from`: a Grafana Loki base URL and a LogQL log query (`{app="agent"}`, filters allowed, not a metric query); each log line is one JSON event |
+| `--since` or `--start`/`--end` | with Loki: how far back (`30m`, `24h`, `7d`; default `1h`), or a range in Unix seconds (`--end` defaults to now) |
+| `--loki-tenant` | `X-Scope-OrgID` for a multi-tenant Loki (default `LOKI_TENANT`); a token, if Loki needs one, is read from `LOKI_TOKEN` and sent as a bearer header, never printed |
 | `--project`, `--environment` | where the traces go |
 | `--url`, `--api-key` | default `OBSERVER_URL` / `OBSERVATORY_API_KEY` |
 | `--batch-size` | events per request (default 5000); a trace is never split |
@@ -113,8 +116,18 @@ Exit status:
 - `1`: some trace was rejected;
 - `2`: it could not run (bad mapping or file, or Observer unreachable or refusing).
 
-**Sources:** only JSONL files are built. Loki and Azure Log Analytics would implement the same
-`EventSource` interface (`app/ops/event_ingest.py`); they are not built or verified.
+**Sources:** JSONL files and Grafana Loki (`app/ops/loki_source.py`). Loki is read with
+`GET /loki/api/v1/query_range`, oldest first, in pages of 5000 (Loki's default
+`max_entries_limit_per_query`); the streams of a page are merged by time, and an entry already read
+at a page border is not read again. Loki cannot page inside one nanosecond: when more than 5000
+lines share one, the rest of that instant is skipped (never repeated). At most 1,000,000 lines per
+run: narrow the range for more. Azure Log Analytics would implement the same `EventSource`
+interface; it is not built (it needs an Azure account).
+
+```sh
+LOKI_TOKEN=… observer-ingest --mapping map.yaml --loki-url http://loki:3100 \
+  --loki-query '{app="agent"}' --since 24h --project my-agent --dry-run
+```
 
 ## Checked by
 
@@ -124,4 +137,9 @@ Exit status:
   - It runs the same checks as the batch and OTLP renderings: outcomes, structure, and the
     unmapped field absent.
   - Sending the same events a second time stores nothing.
-- **Tests:** `backend/tests/test_event_ingest.py` and `backend/tests/test_bed_e2e.py`.
+- **Tests:** `backend/tests/test_event_ingest.py`, `backend/tests/test_event_ingest_loki.py` (a
+  fake that answers like Loki) and `backend/tests/test_bed_e2e.py`.
+- **Loki, live (2026-12-17):** `grafana/loki:3.5.0` in a local container, 12,016 lines in two
+  streams (3 jobs, 12,000 heartbeats in pairs sharing one nanosecond, one line not JSON): all
+  12,015 JSON events read once across the page borders, 3 traces stored, a second send stored
+  nothing, the unmapped field absent.

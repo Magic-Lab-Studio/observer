@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Ingest events from Grafana Loki
+
+- Added: `observer-ingest --loki-url URL --loki-query '{app="agent"}' --since 24h` reads a Loki
+  range query instead of a JSONL file; each log line is one JSON event, mapped and sent exactly as
+  before (idempotent). `--start`/`--end` take a range in Unix seconds, `--loki-tenant` (or
+  `LOKI_TENANT`) sets `X-Scope-OrgID`, and `LOKI_TOKEN` is sent as a bearer token and never printed.
+
 ### Find a trace by another system's id, and see which version produced it
 
 - Added: `GET /v1/traces/?correlation_id=` finds the traces a job id, run id, conversation id,
