@@ -131,3 +131,53 @@ def test_network_errors_are_retried_too():
     ex = _exporter(handler, max_retries=3)
     ex.export(_spans())
     assert ex.stats()["exported"] == 2 and len(attempts) == 3
+
+
+def _age(tmp_path, seconds):
+    """Rename every spooled batch as if it had been written ``seconds`` ago."""
+    import time
+
+    for path in tmp_path.glob("batch-*.json"):
+        _, _, rest = path.name.split("-", 2)
+        path.rename(path.with_name(f"batch-{time.time_ns() - int(seconds * 1e9):020d}-{rest}"))
+
+
+def test_a_batch_older_than_the_maximum_age_is_deleted_unsent_and_counted(tmp_path):
+    down = _exporter(lambda r: httpx.Response(503), tmp_path, max_retries=1)
+    down.export(_spans(2, "old"))
+    _age(tmp_path, 3 * 3600)
+    down.export(_spans(1, "new"))
+    sent: list[list[str]] = []
+    fresh = _exporter(
+        lambda r: (
+            sent.append([s["id"] for s in json.loads(r.content)["spans"]]) or httpx.Response(200)
+        ),
+        tmp_path,
+        spool_max_age_seconds=3600,
+    )
+    stats = fresh.stats()
+    assert stats["spool_expired"] == 2 and stats["pending"] == 1
+    fresh.flush()
+    assert sent == [["new0"]]  # the old batch never reached the backend
+    assert fresh.stats()["recovered"] == 1 and not list(tmp_path.glob("*.json"))
+
+
+def test_without_a_maximum_age_old_batches_are_kept_as_before(tmp_path):
+    down = _exporter(lambda r: httpx.Response(503), tmp_path, max_retries=1)
+    down.export(_spans(2))
+    _age(tmp_path, 30 * 86400)
+    fresh = _exporter(lambda r: httpx.Response(200), tmp_path)
+    assert fresh.stats()["spool_expired"] == 0 and fresh.stats()["pending"] == 2
+    fresh.flush()
+    assert fresh.stats()["recovered"] == 2
+
+
+def test_a_file_whose_name_carries_no_time_is_not_expired(tmp_path):
+    (tmp_path / "batch-manual-copy.json").write_text(json.dumps(_spans(1)))
+    ex = _exporter(lambda r: httpx.Response(503), tmp_path, spool_max_age_seconds=1)
+    assert ex.stats()["spool_expired"] == 0 and ex.stats()["pending"] == 1
+
+
+def test_a_maximum_age_must_be_positive():
+    with pytest.raises(ValueError):
+        OTLPExporter(spool_max_age_seconds=0)

@@ -144,7 +144,9 @@ spool and a circuit breaker.
   5xx) with exponential backoff, jitter and `Retry-After`; permanent 4xx are `rejected`, not
   retried; optional persistent spool (`spool_dir`, 0600, bounded, oldest evicted, drained oldest
   first, survives restarts); `stats()` with `exported, retried, rejected, dropped, spooled,
-  recovered, spool_evicted, pending`.
+  recovered, spool_evicted, spool_expired, pending`. Optional maximum age
+  (`spool_max_age_seconds`, 2026-12-17, off by default): an older batch is deleted unsent and
+  counted in `spool_expired`.
 - **Built (backend):** `/v1/traces/batch` is idempotent and its limit is `RATE_LIMIT_BATCH`
   (default 120/minute); `GET /v1/ingest/health` (last trace and 5 m / 1 h / 24 h counts per
   project); alert metric `ingest_silence_minutes`; quota and ingest alerts no longer depend on
@@ -560,7 +562,8 @@ it. Both lived inside span attributes, where no query reached them; only runs ca
 
 Not scheduled; recorded here because the text above refers to this section.
 
-- Encrypt the SDK spool on disk and give it a maximum age.
+- Encrypt the SDK spool on disk (needs a decision on where the key lives; the maximum age is
+  built, see step 8).
 - Drop counters reported by the sender (what never reached the Observer).
 - Reply-text phrase checks are decided when a trace stored its reply (#85); for Manitos they stay
   `unknown` by operator decision (metadata-only export).

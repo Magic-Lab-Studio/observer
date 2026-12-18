@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The SDK spool can have a maximum age
+
+- Added: `OTLPExporter(spool_max_age_seconds=...)` deletes a spooled batch older than that without
+  sending it and counts its spans in `stats()["spool_expired"]`. Off by default: without it the
+  spool behaves as before. The age is read from the batch's file name (the time it was spooled).
+
 ### Ingest events from Grafana Loki
 
 - Added: `observer-ingest --loki-url URL --loki-query '{app="agent"}' --since 24h` reads a Loki
