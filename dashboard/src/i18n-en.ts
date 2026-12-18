@@ -326,6 +326,7 @@ export const EN: Record<string, string> = {
   'Aplicar a lo guardado': 'Apply to stored data',
   'Recepción de telemetría': 'Telemetry intake',
   Emisor: 'Sender',
+  'ninguna traza recibida': 'no trace received',
   '{n} sin entregar': '{n} not delivered',
   '{n} rechazados': '{n} rejected',
   '{n} en espera': '{n} waiting',

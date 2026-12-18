@@ -35,7 +35,7 @@ export default function IngestHealth() {
             <li key={p.project_id} className="flex flex-wrap items-center gap-3 py-2">
               <span aria-hidden className={`size-2 rounded-full ${DOT[silenceTone(p.silence_minutes, p.traces_1h)]}`} />
               <span className="font-mono text-ink">{p.project_id}</span>
-              <span className="text-dim">{t('hace {x}', { x: silenceText(p.silence_minutes) })}</span>
+              <span className="text-dim">{p.last_trace_at ? t('hace {x}', { x: silenceText(p.silence_minutes) }) : t('ninguna traza recibida')}</span>
               <span className="ml-auto text-faint">{t('{a} en 5 min · {b} en 1 h · {c} en 24 h', { a: fmtInt(p.traces_5m), b: fmtInt(p.traces_1h), c: fmtInt(p.traces_24h) })}</span>
               {loss && (
                 <span className={`basis-full pl-5 ${TEXT[loss.tone]}`} title={t('Lo que el emisor informó que nunca llegó, desde que arrancó')}>
