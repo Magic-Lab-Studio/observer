@@ -218,3 +218,19 @@ async def test_loki_events_are_stored_once_through_the_route(tmp_path, client):
         assert (report["accepted"], report["duplicates"]) == expected
     spans = (await client.get(f"/v1/traces/{trace_uuid('loki', 'job-1')}/spans")).json()
     assert bad == 0 and len(spans) == 3
+
+
+def test_the_same_line_at_the_same_instant_in_two_streams_is_read_twice():
+    """Codex review of #131: border dedupe keyed on (time, line) dropped the second stream's copy
+    when a page ended between them, so the count depended on the page size."""
+    lines = [json.dumps({"n": n}) for n in range(4)]
+    entries = [
+        (int((T - 2) * NS), lines[0], "a"),
+        (int((T - 1) * NS), lines[1], "a"),
+        (int(T * NS), lines[2], "a"),
+        (int(T * NS), lines[2], "b"),  # the same line, same instant, another stream
+        (int((T + 1) * NS), lines[3], "b"),
+    ]
+    for page in (2, 3, 5000):
+        events, bad = _read(FakeLoki(entries), page=page)
+        assert (len(events), bad) == (5, 0), page

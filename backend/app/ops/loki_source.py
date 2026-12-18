@@ -5,6 +5,7 @@ Each log line is one JSON event, mapped like a JSONL file (``app/event_mapping.p
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -69,7 +70,9 @@ class LokiSource:
             self.headers["X-Scope-OrgID"] = tenant
         self.transport = transport
 
-    def _page(self, client: httpx.Client, start: int) -> list[tuple[int, str]]:
+    def _page(self, client: httpx.Client, start: int) -> list[tuple[int, str, str]]:
+        """Entries ``(ns, stream, line)`` sorted by time. ``stream`` (the labels, canonical) is part
+        of an entry's identity: two streams may hold the same line at the same instant."""
         params = {
             "query": self.query,
             "start": str(start),
@@ -89,11 +92,12 @@ class LokiSource:
             raise LokiError("Loki answered something that is not a query result") from None
         if data.get("resultType") != "streams":
             raise LokiError("the Loki query must select log lines (a log query, not a metric)")
-        entries: list[tuple[int, str]] = []
+        entries: list[tuple[int, str, str]] = []
         for stream in data.get("result") or []:
+            labels = json.dumps(stream.get("stream") or {}, sort_keys=True)
             for value in stream.get("values") or []:
                 if isinstance(value, list) and len(value) >= 2:
-                    entries.append((int(value[0]), str(value[1])))
+                    entries.append((int(value[0]), labels, str(value[1])))
         entries.sort(key=lambda e: e[0])  # streams arrive one after another; merge by time
         return entries
 
@@ -110,7 +114,7 @@ class LokiSource:
             while start < self.end_ns and len(lines) <= self.max_events:
                 entries = self._page(client, start)
                 new = [e for e in entries if e not in seen]
-                lines.extend(line for _, line in new)
+                lines.extend(line for _, _, line in new)
                 if len(entries) < self.page:
                     break  # the range is exhausted
                 last = entries[-1][0]
