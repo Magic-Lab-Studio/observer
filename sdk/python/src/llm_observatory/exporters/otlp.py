@@ -20,6 +20,7 @@ import random
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +106,7 @@ class OTLPExporter(BaseExporter):
         self._client = httpx.Client(timeout=timeout)
         self._lock = threading.Lock()
         self._stats = dict.fromkeys(_STAT_KEYS, 0)
+        self.started_at = datetime.now(timezone.utc)  # what the counters are counted since
         self._spool = Path(spool_dir) if spool_dir else None
         if self._spool is not None:
             self._spool.mkdir(parents=True, exist_ok=True)
@@ -132,6 +134,33 @@ class OTLPExporter(BaseExporter):
             logger.error("Backend rejected %d spans; they were not retried", len(spans))
         else:  # retryable failure that outlasted the attempts
             self._keep(spans)
+
+    def send_report(self, project_id: str, service_instance_id: str = "") -> bool:
+        """Tell the backend what this exporter could not deliver (``/v1/ingest/sender-report``).
+
+        Sends ``stats()``: spans dropped, evicted or expired from the spool and rejected never
+        reached the Observer, so only the sender can count them; the backend shows them in
+        ``GET /v1/ingest/health``. One attempt, no spool: a report lost now is replaced by the next.
+        Returns whether it was stored.
+        """
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        body = {
+            "project_id": project_id,
+            "service_instance_id": service_instance_id,
+            "started_at": self.started_at.isoformat(),
+            "counters": self.stats(),
+        }
+        try:
+            response = self._client.post(
+                f"{self.endpoint}/v1/ingest/sender-report", json=body, headers=headers
+            )
+            response.raise_for_status()
+            return bool(response.json().get("stored"))
+        except (httpx.HTTPError, ValueError):
+            logger.warning("Could not send the sender report", exc_info=True)
+            return False
 
     def flush(self) -> None:
         """Try the spool once more, then release the connection."""

@@ -181,3 +181,30 @@ def test_a_file_whose_name_carries_no_time_is_not_expired(tmp_path):
 def test_a_maximum_age_must_be_positive():
     with pytest.raises(ValueError):
         OTLPExporter(spool_max_age_seconds=0)
+
+
+def test_send_report_posts_the_counters_and_when_they_started(tmp_path):
+    seen = []
+
+    def handler(request):
+        if request.url.path == "/v1/ingest/sender-report":
+            seen.append((json.loads(request.content), request.headers.get("authorization")))
+            return httpx.Response(200, json={"stored": True})
+        return httpx.Response(503)
+
+    ex = _exporter(handler, tmp_path, max_retries=1, api_key="k")
+    ex.export(_spans(3))
+    assert ex.send_report("proj", "worker-1") is True
+    ((body, auth),) = seen
+    assert auth == "Bearer k"
+    assert (body["project_id"], body["service_instance_id"]) == ("proj", "worker-1")
+    assert body["started_at"] == ex.started_at.isoformat()
+    assert body["counters"]["spooled"] == 3 and body["counters"]["pending"] == 3
+
+
+def test_a_report_that_cannot_be_sent_returns_false_and_raises_nothing():
+    def down(request):
+        raise httpx.ConnectError("refused")
+
+    assert _exporter(down).send_report("proj") is False
+    assert _exporter(lambda r: httpx.Response(422)).send_report("proj") is False
