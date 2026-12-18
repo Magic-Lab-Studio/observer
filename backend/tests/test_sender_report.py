@@ -135,3 +135,24 @@ def test_on_postgres_the_upsert_compiles_with_the_start_condition():
     )
     assert "ON CONFLICT (project_id, service_instance_id) DO UPDATE" in sql
     assert "WHERE sender_reports.started_at <= excluded.started_at" in sql
+
+
+@pytest.mark.anyio
+async def test_a_start_with_an_offset_is_compared_in_utc(client):
+    """Codex review of #132: SQLite keeps the wall clock and drops the offset, so 13:00+02:00
+    (11:00Z) was stored as 13:00 and beat the stored 12:00Z; a late report was accepted."""
+    cet = timezone(timedelta(hours=2))
+    await client.post("/v1/ingest/sender-report", json=_report(dropped=1))  # started 12:00Z
+    late = await client.post(
+        "/v1/ingest/sender-report",
+        json=_report(started=datetime(2026, 12, 17, 13, 0, tzinfo=cet), dropped=99),
+    )
+    assert late.json()["stored"] is False
+    assert (await _health(client, "snd"))["sender"]["not_delivered"] == 1
+
+    newer = await client.post(
+        "/v1/ingest/sender-report",
+        json=_report(started=datetime(2026, 12, 17, 15, 0, tzinfo=cet), dropped=5),
+    )  # 13:00Z, an hour after the stored start
+    assert newer.json()["stored"] is True
+    assert (await _health(client, "snd"))["sender"]["not_delivered"] == 5

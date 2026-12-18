@@ -47,9 +47,14 @@ router = APIRouter()
 
 
 def _aware(value: datetime | None) -> datetime | None:
-    if value is not None and value.tzinfo is None:
+    """UTC and timezone-aware. A value with an offset is converted, not relabelled: SQLite keeps
+    the wall clock and drops the offset, so an unconverted start would be compared in the wrong
+    zone (Codex review of #132)."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
-    return value
+    return value.astimezone(timezone.utc)
 
 
 async def silence_minutes(

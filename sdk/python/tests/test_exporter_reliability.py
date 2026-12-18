@@ -234,3 +234,32 @@ def test_a_batch_expired_by_two_callers_at_once_is_counted_once(tmp_path, monkey
     monkeypatch.setattr(otlp.json, "loads", real_loads)
     assert first._stats["spool_expired"] + second._stats["spool_expired"] == 2
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_batch_that_expires_while_an_earlier_one_is_sent_is_not_sent(tmp_path, monkeypatch):
+    """Codex review of #132: the age was checked once before the drain loop, so a slow request
+    for the first batch let the second leave the spool past the maximum age. Here the first
+    send takes 8 s on a controlled clock; the second batch is 5 s old at the start, 13 s later."""
+    import llm_observatory.exporters.otlp as otlp
+
+    down = _exporter(lambda r: httpx.Response(503), tmp_path, max_retries=1)
+    down.export(_spans(2, "a"))
+    down.export(_spans(2, "b"))
+    _age(tmp_path, 5)
+    clock = [0.0]
+    real_time_ns = otlp.time.time_ns
+    monkeypatch.setattr(otlp.time, "time_ns", lambda: real_time_ns() + int(clock[0] * 1e9))
+
+    sent: list[list[str]] = []
+
+    def handler(request):
+        sent.append([s["id"] for s in json.loads(request.content)["spans"]])
+        clock[0] += 8  # the request takes 8 s
+        return httpx.Response(200)
+
+    fresh = _exporter(handler, tmp_path, spool_max_age_seconds=10)
+    fresh.flush()
+    assert len(sent) == 1, sent  # the second batch was expired, not sent
+    stats = fresh.stats()
+    assert stats["recovered"] == 2 and stats["spool_expired"] == 2
+    assert list(tmp_path.glob("*.json")) == []
