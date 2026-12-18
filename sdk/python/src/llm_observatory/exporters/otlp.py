@@ -260,11 +260,18 @@ class OTLPExporter(BaseExporter):
             spooled = self._spooled_at_ns(path)
             if spooled is None or spooled >= cutoff:
                 continue  # recent, or a name without a time: kept
+            # Claim the batch by renaming it: of two callers (threads, or exporters sharing the
+            # spool), only the one whose rename succeeds reads, deletes and counts it.
+            claimed = path.with_name("expiring-" + path.name)
             try:
-                expired = len(json.loads(path.read_text(encoding="utf-8")))
+                path.rename(claimed)
+            except OSError:
+                continue  # another caller claimed it, or it was just sent
+            try:
+                expired = len(json.loads(claimed.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 expired = 0
-            path.unlink(missing_ok=True)
+            claimed.unlink(missing_ok=True)
             self._count("spool_expired", expired)
             logger.error("Spool: %d spans older than the maximum age were deleted unsent", expired)
 

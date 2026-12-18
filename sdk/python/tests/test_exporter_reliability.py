@@ -208,3 +208,29 @@ def test_a_report_that_cannot_be_sent_returns_false_and_raises_nothing():
 
     assert _exporter(down).send_report("proj") is False
     assert _exporter(lambda r: httpx.Response(422)).send_report("proj") is False
+
+
+def test_a_batch_expired_by_two_callers_at_once_is_counted_once(tmp_path, monkeypatch):
+    """Codex review of #132: two callers could both read an old batch before either deleted it,
+    and both counted it. Here the second caller runs while the first is reading the batch."""
+    import llm_observatory.exporters.otlp as otlp
+
+    first = _exporter(lambda r: httpx.Response(503), tmp_path, max_retries=1)
+    first.export(_spans(2))
+    _age(tmp_path, 7200)
+    first.spool_max_age_seconds = 3600
+    second = _exporter(lambda r: httpx.Response(503), tmp_path, spool_max_age_seconds=3600)
+
+    real_loads, inside = otlp.json.loads, []
+
+    def loads(text, *a, **kw):
+        if not inside:
+            inside.append(True)
+            second._expire()  # the other caller, while the first holds the batch's content
+        return real_loads(text, *a, **kw)
+
+    monkeypatch.setattr(otlp.json, "loads", loads)
+    first._expire()
+    monkeypatch.setattr(otlp.json, "loads", real_loads)
+    assert first._stats["spool_expired"] + second._stats["spool_expired"] == 2
+    assert list(tmp_path.iterdir()) == []
