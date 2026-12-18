@@ -147,6 +147,12 @@ spool and a circuit breaker.
   recovered, spool_evicted, spool_expired, pending`. Optional maximum age
   (`spool_max_age_seconds`, 2026-12-17, off by default): an older batch is deleted unsent and
   counted in `spool_expired`.
+- **Built (sender report, 2026-12-17):** a sender reports what never reached the Observer
+  (`POST /v1/ingest/sender-report`: closed counters, one row per project and instance, migration
+  `20261218_sender_reports`); the SDK sends its `stats()` with `exporter.send_report(project)`;
+  `GET /v1/ingest/health` carries `sender` per project (not delivered = dropped + evicted +
+  expired, rejected, waiting), a project with reports and no trace is listed, and the Overview's
+  intake card shows it. Emitters outside the SDK (Manitos) can adopt the same contract.
 - **Built (backend):** `/v1/traces/batch` is idempotent and its limit is `RATE_LIMIT_BATCH`
   (default 120/minute); `GET /v1/ingest/health` (last trace and 5 m / 1 h / 24 h counts per
   project); alert metric `ingest_silence_minutes`; quota and ingest alerts no longer depend on
@@ -564,7 +570,6 @@ Not scheduled; recorded here because the text above refers to this section.
 
 - Encrypt the SDK spool on disk (needs a decision on where the key lives; the maximum age is
   built, see step 8).
-- Drop counters reported by the sender (what never reached the Observer).
 - Reply-text phrase checks are decided when a trace stored its reply (#85); for Manitos they stay
   `unknown` by operator decision (metadata-only export).
 - OTLP over gRPC.
