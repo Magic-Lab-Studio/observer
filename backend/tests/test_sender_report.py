@@ -92,3 +92,46 @@ async def test_a_project_with_traces_carries_its_sender_and_one_without_reports_
 )
 async def test_a_report_outside_the_contract_is_refused(client, body):
     assert (await client.post("/v1/ingest/sender-report", json=body)).status_code == 422
+
+
+@pytest.mark.anyio
+async def test_the_start_check_and_the_write_are_one_statement(client, db_engine):
+    """Codex review of #132: read-then-write let two overlapping reports both pass the start
+    check, and the older could win. The route must not read the row before writing it."""
+    from sqlalchemy import event
+
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *args):
+        if "sender_reports" in statement:
+            statements.append(" ".join(statement.split()).upper())
+
+    event.listen(db_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await client.post("/v1/ingest/sender-report", json=_report(instance="one", dropped=1))
+    finally:
+        event.remove(db_engine.sync_engine, "before_cursor_execute", record)
+    assert len(statements) == 1, statements
+    assert statements[0].startswith("INSERT") and "ON CONFLICT" in statements[0]
+    assert "WHERE" in statements[0].split("ON CONFLICT", 1)[1]
+
+
+def test_on_postgres_the_upsert_compiles_with_the_start_condition():
+    """The deployed backend runs Postgres; its statement must carry the same guard."""
+    from sqlalchemy.dialects import postgresql
+
+    from app.api.ingest_health import upsert_report
+
+    values = {
+        "id": "x",
+        "project_id": "p",
+        "service_instance_id": "",
+        "started_at": START,
+        "reported_at": START,
+        "counters": {},
+    }
+    sql = " ".join(
+        str(upsert_report("postgresql", values).compile(dialect=postgresql.dialect())).split()
+    )
+    assert "ON CONFLICT (project_id, service_instance_id) DO UPDATE" in sql
+    assert "WHERE sender_reports.started_at <= excluded.started_at" in sql

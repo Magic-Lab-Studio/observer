@@ -13,12 +13,15 @@ it is the sender that never got anything through.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import DbSession
@@ -83,28 +86,36 @@ class SenderReportIn(BaseModel):
     counters: SenderCounters
 
 
+def upsert_report(dialect: str, values: dict[str, Any]):
+    """Insert the report, or replace the stored one only if it is from the same or a later start."""
+    insert = postgresql_insert if dialect == "postgresql" else sqlite_insert
+    statement = insert(SenderReport).values(**values)
+    return statement.on_conflict_do_update(
+        index_elements=["project_id", "service_instance_id"],
+        set_={k: statement.excluded[k] for k in ("started_at", "reported_at", "counters")},
+        where=SenderReport.started_at <= statement.excluded.started_at,
+    )
+
+
 @router.post("/sender-report")
 async def sender_report(body: SenderReportIn, session: AsyncSession = DbSession) -> dict[str, Any]:
     """Store a sender's counters since it started. A report from an earlier start of the same
-    instance than the one stored (a late retry from before a restart) changes nothing."""
-    started = _aware(body.started_at)
-    row = (
-        await session.execute(
-            select(SenderReport).where(
-                SenderReport.project_id == body.project_id,
-                SenderReport.service_instance_id == body.service_instance_id,
-            )
-        )
-    ).scalar_one_or_none()
-    if row is not None and _aware(row.started_at) > started:
-        return {"stored": False, "reason": "an older start than the report on file"}
-    if row is None:
-        row = SenderReport(project_id=body.project_id, service_instance_id=body.service_instance_id)
-        session.add(row)
-    row.started_at = started
-    row.reported_at = datetime.now(timezone.utc)
-    row.counters = body.counters.model_dump()
+    instance than the one stored (a late retry from before a restart) changes nothing.
+
+    One conditional upsert, so two reports arriving together cannot both pass the start check
+    and let the older one win, and two first reports cannot both insert."""
+    values = {
+        "id": str(uuid.uuid4()),
+        "project_id": body.project_id,
+        "service_instance_id": body.service_instance_id,
+        "started_at": _aware(body.started_at),
+        "reported_at": datetime.now(timezone.utc),
+        "counters": body.counters.model_dump(),
+    }
+    result = await session.execute(upsert_report(session.get_bind().dialect.name, values))
     await session.commit()
+    if result.rowcount == 0:
+        return {"stored": False, "reason": "an older start than the report on file"}
     return {"stored": True}
 
 
