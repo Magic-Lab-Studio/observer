@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A sender can say what never reached the Observer
+
+- Added: `POST /v1/ingest/sender-report` takes a sender's counters since it started (the SDK's
+  `stats()` keys, closed set; one row per project and instance, a late report from an earlier start
+  is ignored). `GET /v1/ingest/health` gives each project a `sender` summary: not delivered
+  (dropped, evicted, expired), rejected and waiting; a project that only reported and never got a
+  trace through is listed too. The Overview's telemetry intake card shows it.
+- Added (SDK): `OTLPExporter.send_report(project_id, service_instance_id="")`, one attempt, no spool.
+- Migration `20261218_sender_reports` adds the table `sender_reports`.
+
+### The SDK spool can have a maximum age
+
+- Added: `OTLPExporter(spool_max_age_seconds=...)` deletes a spooled batch older than that without
+  sending it and counts its spans in `stats()["spool_expired"]`. Off by default: without it the
+  spool behaves as before. The age is read from the batch's file name (the time it was spooled).
+
 ### Ingest events from Grafana Loki
 
 - Added: `observer-ingest --loki-url URL --loki-query '{app="agent"}' --since 24h` reads a Loki

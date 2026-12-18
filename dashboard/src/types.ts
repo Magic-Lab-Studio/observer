@@ -269,6 +269,11 @@ export interface PrivacyOverview { modes: CaptureMode[]; note: string; projects:
 export interface IngestProject {
   project_id: string; last_trace_at: string | null; silence_minutes: number | null;
   traces_5m: number; traces_1h: number; traces_24h: number;
+  /** What the sender itself reported it could not deliver (POST /v1/ingest/sender-report). */
+  sender?: SenderSummary | null;
+}
+export interface SenderSummary {
+  instances: number; not_delivered: number; rejected: number; pending: number; last_report_at: string | null;
 }
 export interface IngestHealth { checked_at: string; projects: IngestProject[] }
 

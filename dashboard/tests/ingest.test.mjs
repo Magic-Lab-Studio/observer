@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { silenceText, silenceTone, splitDormant } from '../src/helpers/ingest.ts';
+import { senderLosses, silenceText, silenceTone, splitDormant } from '../src/helpers/ingest.ts';
 
 test('silenceText speaks in the right unit', () => {
   assert.equal(silenceText(null), '–');
@@ -29,4 +29,13 @@ test('projects silent for over a week are set apart, never-sent ones stay listed
   ]);
   assert.deepEqual(active.map((p) => p.id), ['a', 'c']);
   assert.deepEqual(dormant.map((p) => p.id), ['b']);
+});
+
+test('senderLosses says only what was lost, and lost spans outrank waiting ones', () => {
+  assert.equal(senderLosses(null), null);
+  assert.equal(senderLosses({ not_delivered: 0, rejected: 0, pending: 0 }), null);
+  assert.deepEqual(senderLosses({ not_delivered: 0, rejected: 0, pending: 4 }), { parts: [['{n} en espera', 4]], tone: 'warn' });
+  assert.deepEqual(senderLosses({ not_delivered: 6, rejected: 0, pending: 4 }),
+    { parts: [['{n} sin entregar', 6], ['{n} en espera', 4]], tone: 'bad' });
+  assert.equal(senderLosses({ not_delivered: 0, rejected: 2, pending: 0 })?.tone, 'bad');
 });

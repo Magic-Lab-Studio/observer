@@ -29,3 +29,13 @@ export function splitDormant<T extends { silence_minutes: number | null }>(proje
   const dormant = projects.filter((p) => p.silence_minutes != null && p.silence_minutes > DORMANT_AFTER_MINUTES);
   return { active: projects.filter((p) => !dormant.includes(p)), dormant };
 }
+
+/** The losses a sender reported, as (Spanish label, count) pairs with something to say, and a tone:
+ * spans dropped or rejected never arrive (bad); spans only waiting may still arrive (warn). */
+export function senderLosses(sender: { not_delivered: number; rejected: number; pending: number } | null | undefined): { parts: [string, number][]; tone: IngestTone } | null {
+  if (!sender) return null;
+  const parts = ([['{n} sin entregar', sender.not_delivered], ['{n} rechazados', sender.rejected], ['{n} en espera', sender.pending]] as [string, number][])
+    .filter(([, n]) => n > 0);
+  if (!parts.length) return null;
+  return { parts, tone: sender.not_delivered > 0 || sender.rejected > 0 ? 'bad' : 'warn' };
+}

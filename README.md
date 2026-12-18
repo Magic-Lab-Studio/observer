@@ -445,8 +445,12 @@ The Python SDK exporter retries only what can succeed later (network errors, 408
 exponential backoff and jitter, honours `Retry-After`, and counts permanent 4xx answers as
 rejected instead of retrying them. Pass `spool_dir` to keep batches that still fail on disk (mode
 0600, unencrypted, bounded by `spool_max_bytes`) and resend them oldest first after the backend
-returns or the process restarts; `exporter.stats()` reports `exported, retried, rejected, dropped,
-spooled, recovered, spool_evicted, pending`. `/v1/traces/batch` is idempotent (a retried batch does
+returns or the process restarts. `spool_max_age_seconds` (off by default) deletes a batch older
+than that without sending it, for data that must not linger on disk or that is useless once stale.
+`exporter.stats()` reports `exported, retried, rejected, dropped, spooled, recovered, spool_evicted,
+spool_expired, pending`; `exporter.send_report("my-project")` sends them to
+`POST /v1/ingest/sender-report`, so the Observer can show what never reached it (spans dropped,
+evicted, expired or rejected, and those still waiting) next to each project's intake. `/v1/traces/batch` is idempotent (a retried batch does
 not fail on spans already stored) and rate-limited by `RATE_LIMIT_BATCH` (default `120/minute`).
 `GET /v1/ingest/health` and the Overview card show when each project last sent a trace; the alert
 metric **Minutes without traces** (`ingest_silence_minutes`) notifies when one goes quiet.

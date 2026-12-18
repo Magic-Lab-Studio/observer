@@ -131,3 +131,106 @@ def test_network_errors_are_retried_too():
     ex = _exporter(handler, max_retries=3)
     ex.export(_spans())
     assert ex.stats()["exported"] == 2 and len(attempts) == 3
+
+
+def _age(tmp_path, seconds):
+    """Rename every spooled batch as if it had been written ``seconds`` ago."""
+    import time
+
+    for path in tmp_path.glob("batch-*.json"):
+        _, _, rest = path.name.split("-", 2)
+        path.rename(path.with_name(f"batch-{time.time_ns() - int(seconds * 1e9):020d}-{rest}"))
+
+
+def test_a_batch_older_than_the_maximum_age_is_deleted_unsent_and_counted(tmp_path):
+    down = _exporter(lambda r: httpx.Response(503), tmp_path, max_retries=1)
+    down.export(_spans(2, "old"))
+    _age(tmp_path, 3 * 3600)
+    down.export(_spans(1, "new"))
+    sent: list[list[str]] = []
+    fresh = _exporter(
+        lambda r: (
+            sent.append([s["id"] for s in json.loads(r.content)["spans"]]) or httpx.Response(200)
+        ),
+        tmp_path,
+        spool_max_age_seconds=3600,
+    )
+    stats = fresh.stats()
+    assert stats["spool_expired"] == 2 and stats["pending"] == 1
+    fresh.flush()
+    assert sent == [["new0"]]  # the old batch never reached the backend
+    assert fresh.stats()["recovered"] == 1 and not list(tmp_path.glob("*.json"))
+
+
+def test_without_a_maximum_age_old_batches_are_kept_as_before(tmp_path):
+    down = _exporter(lambda r: httpx.Response(503), tmp_path, max_retries=1)
+    down.export(_spans(2))
+    _age(tmp_path, 30 * 86400)
+    fresh = _exporter(lambda r: httpx.Response(200), tmp_path)
+    assert fresh.stats()["spool_expired"] == 0 and fresh.stats()["pending"] == 2
+    fresh.flush()
+    assert fresh.stats()["recovered"] == 2
+
+
+def test_a_file_whose_name_carries_no_time_is_not_expired(tmp_path):
+    (tmp_path / "batch-manual-copy.json").write_text(json.dumps(_spans(1)))
+    ex = _exporter(lambda r: httpx.Response(503), tmp_path, spool_max_age_seconds=1)
+    assert ex.stats()["spool_expired"] == 0 and ex.stats()["pending"] == 1
+
+
+def test_a_maximum_age_must_be_positive():
+    with pytest.raises(ValueError):
+        OTLPExporter(spool_max_age_seconds=0)
+
+
+def test_send_report_posts_the_counters_and_when_they_started(tmp_path):
+    seen = []
+
+    def handler(request):
+        if request.url.path == "/v1/ingest/sender-report":
+            seen.append((json.loads(request.content), request.headers.get("authorization")))
+            return httpx.Response(200, json={"stored": True})
+        return httpx.Response(503)
+
+    ex = _exporter(handler, tmp_path, max_retries=1, api_key="k")
+    ex.export(_spans(3))
+    assert ex.send_report("proj", "worker-1") is True
+    ((body, auth),) = seen
+    assert auth == "Bearer k"
+    assert (body["project_id"], body["service_instance_id"]) == ("proj", "worker-1")
+    assert body["started_at"] == ex.started_at.isoformat()
+    assert body["counters"]["spooled"] == 3 and body["counters"]["pending"] == 3
+
+
+def test_a_report_that_cannot_be_sent_returns_false_and_raises_nothing():
+    def down(request):
+        raise httpx.ConnectError("refused")
+
+    assert _exporter(down).send_report("proj") is False
+    assert _exporter(lambda r: httpx.Response(422)).send_report("proj") is False
+
+
+def test_a_batch_expired_by_two_callers_at_once_is_counted_once(tmp_path, monkeypatch):
+    """Codex review of #132: two callers could both read an old batch before either deleted it,
+    and both counted it. Here the second caller runs while the first is reading the batch."""
+    import llm_observatory.exporters.otlp as otlp
+
+    first = _exporter(lambda r: httpx.Response(503), tmp_path, max_retries=1)
+    first.export(_spans(2))
+    _age(tmp_path, 7200)
+    first.spool_max_age_seconds = 3600
+    second = _exporter(lambda r: httpx.Response(503), tmp_path, spool_max_age_seconds=3600)
+
+    real_loads, inside = otlp.json.loads, []
+
+    def loads(text, *a, **kw):
+        if not inside:
+            inside.append(True)
+            second._expire()  # the other caller, while the first holds the batch's content
+        return real_loads(text, *a, **kw)
+
+    monkeypatch.setattr(otlp.json, "loads", loads)
+    first._expire()
+    monkeypatch.setattr(otlp.json, "loads", real_loads)
+    assert first._stats["spool_expired"] + second._stats["spool_expired"] == 2
+    assert list(tmp_path.iterdir()) == []
