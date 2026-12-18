@@ -32,12 +32,12 @@ and write down what was learned or changed. Keep entries short.
 | 8 | Ingestion reliability (persistent queue, backoff, metrics) | done | #59 |
 | 9 | Groundedness, configurable per project (hallucinations) | done | `rules` mode, then the judge modes; see `docs/groundedness.md` |
 | 10 | Outcomes and an agent span contract (why it did not answer) | done, confirmed: `test_alert_fires_on_abstained_with_evidence` and `test_alert_stays_quiet_on_an_abstention_without_evidence` (`backend/tests/test_outcome_api.py`) | #88, #89 |
-| 11 | Ingest the events a system already emits | done | JSONL, `/v1/ingest/events`, `observer-ingest`; Loki and Azure not built |
+| 11 | Ingest the events a system already emits | done | JSONL, `/v1/ingest/events`, `observer-ingest`; Loki (this branch); Azure not built |
 | 12 | Non-determinism: same input, N runs | done | repetitions, instability, gate, panel, `observer-replay` (dataset cases and real sessions from JSONL) |
 | 13 | Cost per outcome, not per token | done | 13a, owned capacity, cost per merged change and its rework (API and `/costs` card) |
 | 14 | Gate funnel and critical path | done | funnel, critical path, time budgets; bed check `--check 14` (funnel) |
 | 15 | A turn the user stopped is cancelled, not failed | done | #89 (outcome), #126 (step counts everywhere, rubric `manitos_turn@3`) |
-| 16 | Correlation ids as search; every trace tagged with its version | Done: API, dashboard and MCP | #127, this branch; see "Step 16" below |
+| 16 | Correlation ids as search; every trace tagged with its version | Done: API, dashboard and MCP | #127, #130; see "Step 16" below |
 
 ## Step 1: health vs quality
 
@@ -252,8 +252,10 @@ SDK instrumentors nor OTLP see them. Re-instrumenting is the main reason not to 
   for steps that never ended), `POST /v1/ingest/events` through `apply_envelope`, and
   `observer-ingest` with `--dry-run`. The bed's `bed-events` rendering passes step 10's outcome
   checks and a new step 11 check: every step hangs from its root, and the unmapped field is
-  nowhere. A second send stores nothing. Loki and Azure exist only as the `EventSource`
-  interface; they are not built or verified. See [event-ingest.md](event-ingest.md).
+  nowhere. A second send stores nothing. See [event-ingest.md](event-ingest.md).
+- **Loki (2026-12-17):** `observer-ingest --loki-url --loki-query` reads a range query forward in
+  pages, each log line one JSON event (`app/ops/loki_source.py`); checked live against Loki 3.5
+  in a container with 12,016 lines. Azure Log Analytics is not built: it needs an Azure account.
 
 ## Step 12: non-determinism
 
@@ -522,6 +524,9 @@ is `cancelled`, not `failed`.
 - 2026-12-17: step 16 in the API. Learned: the ids must be read from what the capture mode stored,
   not from what was sent, or a redacted conversation id comes back as a search key; and a span the
   backend refused as a conflict must not name a job either.
+- 2026-12-17: step 11's Loki source. Learned: Loki's range start is inclusive and it cannot page
+  inside one nanosecond, so a reader must skip what it already read at the border and step past
+  an instant that fills a whole page, or it repeats lines or never ends.
 - 2026-12-17: step 16 in the dashboard and the MCP. Learned: the filters belong in the URL, so the
   trace detail can link to "the traces of this job" and an agent can hand the link to a person.
 
