@@ -37,7 +37,7 @@ and write down what was learned or changed. Keep entries short.
 | 13 | Cost per outcome, not per token | done | 13a, owned capacity, cost per merged change and its rework (API and `/costs` card) |
 | 14 | Gate funnel and critical path | done | funnel, critical path, time budgets; bed check `--check 14` (funnel) |
 | 15 | A turn the user stopped is cancelled, not failed | done | #89 (outcome), #126 (step counts everywhere, rubric `manitos_turn@3`) |
-| 16 | Correlation ids as search; every trace tagged with its version | API built, not in the dashboard | #127; see "Step 16" below |
+| 16 | Correlation ids as search; every trace tagged with its version | Done: API, dashboard and MCP | #127, this branch; see "Step 16" below |
 
 ## Step 1: health vs quality
 
@@ -522,6 +522,8 @@ is `cancelled`, not `failed`.
 - 2026-12-17: step 16 in the API. Learned: the ids must be read from what the capture mode stored,
   not from what was sent, or a redacted conversation id comes back as a search key; and a span the
   backend refused as a conflict must not name a job either.
+- 2026-12-17: step 16 in the dashboard and the MCP. Learned: the filters belong in the URL, so the
+  trace detail can link to "the traces of this job" and an agent can hand the link to a person.
 
 ## Step 16: correlation ids and versions
 
@@ -538,9 +540,16 @@ it. Both lived inside span attributes, where no query reached them; only runs ca
   checked it, or a recorded id; `?version=` a commit (short and full hashes match from 7
   characters), branch, service version or Observer build. Each trace in the list and
   `GET /v1/traces/{id}` carry `correlation` and `version`.
-- Not done: the dashboard and the MCP tools do not use it yet; links out to external logs; traces
-  stored before the migration have no rows (they are still found by id, session, turn and run).
-- Tests: `backend/tests/test_trace_correlation.py` (9).
+- **Dashboard and MCP (2026-12-17):** the Traces page filters by correlation id and version (both
+  kept in the URL) and shows each row's commit, service version or branch; the trace detail lists
+  the ids and version keys, each a link to the traces that share it. `observer-mcp`'s
+  `list_traces` takes `correlation_id` and `version`, and every trace it returns carries
+  `correlation` and `version`.
+- Not done: links out to external logs (Later); traces stored before the migration have no rows
+  (they are still found by id, session, turn and run).
+- Tests: `backend/tests/test_trace_correlation.py` (11), `backend/tests/test_mcp_server.py` (2),
+  `dashboard/tests/correlation.test.mjs` (5), and the browser test "a job id and a commit on the
+  trace detail open the traces they name" in `dashboard/e2e/dashboard.spec.ts`.
 
 ## Later
 

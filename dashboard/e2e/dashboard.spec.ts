@@ -4,7 +4,7 @@
  * groundedness mode saved, Explore query). External evaluation B3.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { DATASET, PROJECT } from './global-setup';
+import { COMMIT, DATASET, JOB_ID, PROJECT } from './global-setup';
 
 type Lang = 'es' | 'en';
 const LANGS: Lang[] = ['es', 'en'];
@@ -18,6 +18,8 @@ const T: Record<string, Record<Lang, string>> = {
   guardado: { es: 'Guardado', en: 'Saved' },
   modo: { es: 'Modo', en: 'Mode' },
   proyecto: { es: 'Proyecto', en: 'Project' },
+  correlacion: { es: 'Filtro por id de correlación', en: 'Correlation id filter' },
+  version: { es: 'Filtro por versión', en: 'Version filter' },
 };
 
 const PAGES = ['/', '/traces', '/providers', '/alerts', '/explore', '/evaluations', '/datasets',
@@ -73,6 +75,28 @@ for (const lang of LANGS) {
       await expect(page).toHaveURL(/\/traces\/[0-9a-f-]{36}/);
       await expect(page.getByRole('region', { name: T.why[lang] })).toBeVisible();
       await expect(page.getByText('search_prices').first()).toBeVisible();
+      expect(errors).toEqual([]);
+    });
+
+    test('a job id and a commit on the trace detail open the traces they name (step 16)', async ({ page }) => {
+      const errors = watchErrors(page);
+      await open(page, lang, '/traces');
+      await page.getByRole('link', { name: 'e2e_answer_question', exact: true }).first().click();
+      await expect(page).toHaveURL(/\/traces\/[0-9a-f-]{36}/);
+      await page.getByRole('link', { name: JOB_ID, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/traces\\?.*correlation_id=${JOB_ID}`));
+      await expect(page.getByLabel(T.correlacion[lang])).toHaveValue(JOB_ID);
+      await expect(page.getByRole('link', { name: 'e2e_answer_question', exact: true }).first()).toBeVisible();
+      await expect(page.getByRole('link', { name: 'e2e_failed_turn', exact: true })).toHaveCount(0);
+      // The row says which commit produced it.
+      await expect(page.getByText(`· ${COMMIT.slice(0, 7)}`).first()).toBeVisible();
+
+      // A short hash typed in the version filter finds the same trace, and only it.
+      await page.getByLabel(T.correlacion[lang]).fill('');
+      await page.getByLabel(T.version[lang]).fill(COMMIT.slice(0, 7));
+      await expect(page).toHaveURL(new RegExp(`version=${COMMIT.slice(0, 7)}`));
+      await expect(page.getByRole('link', { name: 'e2e_answer_question', exact: true }).first()).toBeVisible();
+      await expect(page.getByRole('link', { name: 'e2e_failed_turn', exact: true })).toHaveCount(0);
       expect(errors).toEqual([]);
     });
 

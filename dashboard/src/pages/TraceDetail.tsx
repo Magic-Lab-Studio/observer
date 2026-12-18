@@ -10,6 +10,7 @@ import { Card, Chip, EmptyState, ErrorState, Icon, Kpi, Skeleton, StatusPill } f
 import { fmtInt, fmtMs, fmtPct, fmtUsd, stageLabel, stageTimings, traceDurationMs } from '../helpers/format';
 import { parseApiDate } from '../dates';
 import { parseAttempts, resultLabel, resultTone } from '../helpers/chain';
+import { pairRows, tracesHref } from '../helpers/correlation';
 import { localeTag, t } from '../i18n';
 
 const CHAIN_TONE = { ok: 'border-ok/40 bg-ok/10 text-ok', warn: 'border-warn/40 bg-warn/10 text-warn', bad: 'border-bad/40 bg-bad/10 text-bad', skip: 'border-line-strong bg-raised text-faint' };
@@ -80,6 +81,10 @@ function TraceDetail() {
     ['Proyecto', trace.project_id], ['Entorno', trace.environment], ['Instancia', trace.service_instance_id],
     ['Sesión', trace.session_id], ['Turno', trace.turn_id], ['Esquema', trace.schema_version],
   ].filter(([, v]) => v) as [string, string][];
+  const pairs = [
+    ...pairRows(trace.correlation).map((r) => ({ ...r, filter: 'correlation_id' as const })),
+    ...pairRows(trace.version).map((r) => ({ ...r, filter: 'version' as const })),
+  ];
   const extraMeta = trace.metadata ? Object.fromEntries(Object.entries(trace.metadata).filter(([k]) => k !== 'stage_timings_ms')) : {};
 
   return (
@@ -155,6 +160,15 @@ function TraceDetail() {
                 <div key={label} className="min-w-0">
                   <dt className="text-[11px] uppercase tracking-wider text-faint">{t(label)}</dt>
                   <dd className="mt-0.5 break-all font-mono text-xs text-ink">{value}</dd>
+                </div>
+              ))}
+              {pairs.map((p) => (
+                <div key={`${p.filter}/${p.key}/${p.value}`} className="min-w-0">
+                  <dt className="text-[11px] uppercase tracking-wider text-faint">{t(p.label)}</dt>
+                  <dd className="mt-0.5 break-all font-mono text-xs">
+                    <Link to={tracesHref(p.filter, p.value)} title={t('Trazas con {v}', { v: p.value })}
+                      className="text-accent hover:underline">{p.display}</Link>
+                  </dd>
                 </div>
               ))}
             </dl>

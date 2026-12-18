@@ -12,6 +12,13 @@
   set), and `observer.build` records which build of the Observer stored the trace.
 - Migration `20261217_correlations` adds the table `trace_correlations`. Traces stored before it
   carry no rows; they are still found by their id, session, turn and dataset runs.
+- Added (dashboard): the Traces page filters by correlation id and by version, and keeps both in
+  the URL (`/traces?correlation_id=job-42`, `/traces?version=4f2c9a8`); each row shows the commit,
+  service version or branch that produced it. The trace detail's Correlation card lists the job,
+  run and conversation ids and the version keys, each a link to the traces that share it.
+- Added (MCP): `list_traces` takes `correlation_id` and `version`, and `list_traces`, `get_trace`
+  and `list_failed_traces` return each trace's `correlation` and `version` (single-line, at most 20
+  values per key). Reconnect `observer-mcp` after upgrading.
 
 ### The backend wheel carries its migrations
 

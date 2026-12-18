@@ -22,9 +22,9 @@ Every tool is read-only (declared with `readOnlyHint`), and there is no tool tha
 | Tool | Answers |
 |---|---|
 | `observer_overview` | Turn quality over the last N hours and the open alerts |
-| `list_traces` | Recent traces (filter by status, environment, project, search) |
+| `list_traces` | Recent traces (filter by status, environment, project, search, `correlation_id`: a job, run or conversation id another system logged, `version`: a commit from 7 characters, branch, service version or Observer build); each carries its `correlation` ids and `version` keys |
 | `list_failed_traces` | Traces with status `error` plus turns whose health score fell below a threshold, each with the reason |
-| `get_trace` | One trace: spans (name, type, status, duration, attributes), tools called, the provider chain, answering model, scores |
+| `get_trace` | One trace: spans (name, type, status, duration, attributes), tools called, the provider chain, answering model, scores, correlation ids and version |
 | `list_alerts` | Alert events, open or resolved |
 | `list_datasets`, `get_dataset` | Test-case datasets and their cases |
 | `list_runs`, `compare_runs` | Runs per agent version and the case-by-case difference between two |
