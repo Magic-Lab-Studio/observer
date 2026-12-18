@@ -1,6 +1,8 @@
 """``observer-ingest``: send a system's own JSONL events to Observer through a mapping.
 
     observer-ingest --mapping map.yaml --from events.jsonl --project my-agent [--dry-run]
+    observer-ingest --mapping map.yaml --loki-url http://loki:3100 --loki-query '{app="agent"}' \
+        --since 24h --project my-agent [--dry-run]
 
 Events are grouped by trace before batching (a span's start and end must travel together), then
 posted to ``POST /v1/ingest/events``. Ingestion is idempotent, so the same file can be sent again
@@ -8,8 +10,9 @@ posted to ``POST /v1/ingest/events``. Ingestion is idempotent, so the same file 
 
 ``--dry-run`` converts locally and prints the traces it would create; nothing is sent.
 
-Sources: a JSONL file (``-`` reads standard input). Loki and Azure Log Analytics would implement
-``EventSource`` the same way; they are not built or verified yet.
+Sources: a JSONL file (``-`` reads standard input), or a Grafana Loki range query, where each log
+line is one JSON event (``LokiSource``). Azure Log Analytics would implement ``EventSource`` the
+same way; it is not built.
 
 Exit status: ``0`` every trace stored (or, with ``--dry-run``, the mapping is valid); ``1`` some
 trace was rejected; ``2`` it could not run (bad mapping or file, Observer unreachable or
@@ -23,6 +26,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -37,6 +41,7 @@ from app.event_mapping import (
     load_mapping,
     read_jsonl,
 )
+from app.ops.loki_source import LokiError, LokiSource, parse_since
 
 DEFAULT_URL = "http://127.0.0.1:8100"
 REPORT_SCHEMA = "observer.ingest.v1"
@@ -47,8 +52,8 @@ class IngestError(Exception):
 
 
 class EventSource(Protocol):
-    """Where events come from. ``JsonlSource`` is the only one built; Loki and Azure Log
-    Analytics would yield the same dicts (unverified, not implemented)."""
+    """Where events come from: ``JsonlSource`` and ``LokiSource``. Azure Log Analytics would
+    yield the same dicts (not implemented)."""
 
     def read(self) -> tuple[list[Any], int]: ...
 
@@ -119,7 +124,18 @@ def build_parser() -> argparse.ArgumentParser:
         description="Send a system's own JSONL events to Observer, mapped to traces.",
     )
     p.add_argument("--mapping", required=True, help="YAML mapping file")
-    p.add_argument("--from", dest="source", required=True, help="JSONL file, or - for stdin")
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--from", dest="source", help="JSONL file, or - for stdin")
+    source.add_argument("--loki-url", help="Grafana Loki base URL (each log line a JSON event)")
+    p.add_argument("--loki-query", help='LogQL log query, e.g. {app="agent"} |= "job"')
+    p.add_argument("--since", help="with --loki-url: how far back, e.g. 24h, 7d (default 1h)")
+    p.add_argument("--start", type=float, help="with --loki-url: range start, Unix seconds")
+    p.add_argument("--end", type=float, help="with --loki-url: range end, Unix seconds")
+    p.add_argument(
+        "--loki-tenant",
+        default=os.getenv("LOKI_TENANT", ""),
+        help="X-Scope-OrgID for a multi-tenant Loki (env LOKI_TENANT)",
+    )
     p.add_argument("--project", required=True)
     p.add_argument("--environment", default="production")
     p.add_argument("--url", default=os.getenv("OBSERVER_URL", DEFAULT_URL))
@@ -129,7 +145,38 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def run(args: argparse.Namespace, transport: httpx.AsyncBaseTransport | None = None) -> dict:
+def source_of(
+    args: argparse.Namespace, loki_transport: httpx.BaseTransport | None = None
+) -> EventSource:
+    if args.source is not None:
+        if args.loki_query or args.since or args.start is not None or args.end is not None:
+            raise IngestError("--loki-query, --since, --start and --end go with --loki-url")
+        return JsonlSource(args.source)
+    if not args.loki_query:
+        raise IngestError("--loki-url needs --loki-query")
+    if args.since and args.start is not None:
+        raise IngestError("give --since or --start, not both")
+    end = args.end if args.end is not None else time.time()
+    try:
+        start = args.start if args.start is not None else end - parse_since(args.since or "1h")
+        return LokiSource(
+            args.loki_url,
+            args.loki_query,
+            int(start * 1e9),
+            int(end * 1e9),
+            token=os.getenv("LOKI_TOKEN", ""),
+            tenant=args.loki_tenant,
+            transport=loki_transport,
+        )
+    except LokiError as exc:
+        raise IngestError(str(exc)) from None
+
+
+def run(
+    args: argparse.Namespace,
+    transport: httpx.AsyncBaseTransport | None = None,
+    loki_transport: httpx.BaseTransport | None = None,
+) -> dict:
     try:
         mapping_text = Path(args.mapping).read_text(encoding="utf-8")
     except OSError as exc:
@@ -138,7 +185,10 @@ def run(args: argparse.Namespace, transport: httpx.AsyncBaseTransport | None = N
         mapping = load_mapping(mapping_text)
     except MappingError as exc:
         raise IngestError(str(exc)) from None
-    events, bad_lines = JsonlSource(args.source).read()
+    try:
+        events, bad_lines = source_of(args, loki_transport).read()
+    except LokiError as exc:
+        raise IngestError(str(exc)) from None
     if args.dry_run:
         report = dry_run(mapping, events, args.project, args.environment)
     else:
@@ -152,10 +202,13 @@ def run(args: argparse.Namespace, transport: httpx.AsyncBaseTransport | None = N
     return report
 
 
-def main(argv: list[str] | None = None,
-         transport: httpx.AsyncBaseTransport | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    loki_transport: httpx.BaseTransport | None = None,
+) -> int:
     try:
-        report = run(build_parser().parse_args(argv), transport)
+        report = run(build_parser().parse_args(argv), transport, loki_transport)
     except IngestError as exc:
         print(json.dumps({"schema": REPORT_SCHEMA, "error": str(exc)}))
         return 2
