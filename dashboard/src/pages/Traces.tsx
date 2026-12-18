@@ -121,7 +121,7 @@ function Traces() {
           onChange={(e) => setPairFilter(e.target.value, versionFilter)} className={`${inputCls} w-48 font-mono`} />
         <input type="text" aria-label={t("Filtro por versión")} placeholder={t("Commit, rama o versión")} value={versionFilter}
           title={t("Commit (desde 7 caracteres), rama, versión del servicio o build del Observer")}
-          onChange={(e) => setPairFilter(correlationFilter, e.target.value)} className={`${inputCls} w-44 font-mono`} />
+          onChange={(e) => setPairFilter(correlationFilter, e.target.value)} className={`${inputCls} w-52 font-mono`} />
       </div>
 
       {error ? <ErrorState message={error} onRetry={() => void fetchTraces(page * LIMIT)} /> : (
