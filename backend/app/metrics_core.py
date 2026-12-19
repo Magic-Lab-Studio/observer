@@ -412,7 +412,8 @@ def _apply_agent_span(
     if kind == "tool":
         if status.lower() == "error":
             signals.tool_failed += 1
-        else:
+        elif end is not None and attrs.get("observer.unfinished") is not True:
+            # a call cut off by shutdown (exported open, ``observer.unfinished``) never finished
             signals.tool_ok += 1
     elif kind == "retrieval":
         signals.retrieval_passages += max(0, _int(attrs.get("retrieval.passages")) or 0)

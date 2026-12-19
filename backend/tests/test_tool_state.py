@@ -205,3 +205,22 @@ async def test_agent_turns_counts_and_filters_by_tool_state(client):
     assert picked[0]["blocked_reasons"] == ["missing_scopes"]
     bad = await client.get(f"/v1/agent/turns?project_id={PROJECT}&tool_state=whatever")
     assert bad.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_a_tool_call_cut_off_by_shutdown_is_not_counted_as_run(client):
+    # Tracer.shutdown() exports an open call: status unset, no end, observer.unfinished
+    tid, spans = _turn(time.time() - 30)
+    cut = _span(
+        tid,
+        "email_mcp",
+        "tool",
+        time.time() - 29.9,
+        parent=spans[0]["id"],
+        status="unset",
+        attrs={"observer.unfinished": True},
+    )
+    cut["end_time"] = None
+    assert (await client.post("/v1/traces/batch", json={"spans": spans + [cut]})).status_code == 200
+    data = (await client.get(f"/v1/traces/{tid}/diagnostics")).json()
+    assert (data["tool_state"], data["tool_calls"]) == ("none", {"ok": 0, "error": 0})
