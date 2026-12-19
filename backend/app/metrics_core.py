@@ -20,9 +20,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent_contract import OUTCOMES, UNKNOWN, codes, contract_type
+from app.agent_contract import OUTCOMES, SPAN_TYPE_ATTR, UNKNOWN, codes, contract_type
 from app.models.trace import Span, Trace
 from app.outcomes import derive_outcome
+from app.tool_state import derive_tool_state
 
 ROW_LIMIT = 20000
 _CHUNK = 500
@@ -140,6 +141,13 @@ class TurnSignals:
     abstained_with_evidence: bool = False
     gates: list[dict[str, Any]] = field(default_factory=list)
     task: str = ""
+    # tools (``app.tool_state``): calls that ran ok / in error, approval results, and the verdict
+    tool_ok: int = 0
+    tool_failed: int = 0
+    approvals: list[str] = field(default_factory=list)
+    tool_state: str = "none"
+    permission: str = "none"
+    blocked_reasons: list[str] = field(default_factory=list)
     # (is_root, end, outcome, reason) of the best span declaring observer.outcome
     declared_outcome: tuple[bool, datetime, str, str] | None = field(
         default=None, repr=False, compare=False
@@ -299,6 +307,7 @@ async def _signals_from_rows(session: AsyncSession, rows: list) -> list[TurnSign
                 is_root=parent is None,
                 start=aware(start),
                 end=aware(end),
+                status=str(status or ""),
             )
     for signals in turns.values():
         _finish(signals)
@@ -374,8 +383,14 @@ def _apply_agent_span(
     is_root: bool,
     start: datetime | None,
     end: datetime | None,
+    status: str = "",
 ) -> None:
-    """The agent contract's attributes (``app.agent_contract``)."""
+    """The agent contract's attributes (``app.agent_contract``), and approval results."""
+    declared_type = str(attrs.get(SPAN_TYPE_ATTR) or span_type or "").strip().lower()
+    if declared_type == "approval":
+        result = str(attrs.get("approval.result") or "").strip().lower()
+        if result:
+            signals.approvals.append(result[:20])
     when = end or start or _EPOCH
     declared = str(attrs.get("observer.outcome") or "").strip().lower()
     if declared in OUTCOMES:
@@ -394,7 +409,12 @@ def _apply_agent_span(
     ):
         signals.llm_last = (when, [str(r).lower() for r in reasons])
     kind = contract_type(span_type, attrs)
-    if kind == "retrieval":
+    if kind == "tool":
+        if status.lower() == "error":
+            signals.tool_failed += 1
+        else:
+            signals.tool_ok += 1
+    elif kind == "retrieval":
         signals.retrieval_passages += max(0, _int(attrs.get("retrieval.passages")) or 0)
     elif kind == "gate":
         signals.gates.append(
@@ -477,6 +497,7 @@ def _finish(signals: TurnSignals) -> None:
     if "manitos.turn.lifecycle" not in signals.seen_spans and signals.llm_truncated:
         signals.truncated = True
     signals.outcome, signals.outcome_source, signals.outcome_reason = derive_outcome(signals)
+    signals.tool_state, signals.permission, signals.blocked_reasons = derive_tool_state(signals)
     signals.abstained_with_evidence = (
         signals.outcome == "abstained" and signals.retrieval_passages > 0
     )

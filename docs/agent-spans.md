@@ -40,6 +40,28 @@ outcome (`outcome_source`: `attribute`, `close`, `status`, `flags`, `evidence`, 
 **Abstained with evidence:** a turn that abstained although its retrieval returned passages. It
 is usually a gate that is too strict. It is flagged on the turn and has its own alert metric.
 
+## What happened to the tools
+
+A blocked tool, a permission nobody answered and a tool that ran and failed all leave a turn without
+the tool's result, and the reply reads the same. Each turn gets a `tool_state`, the first that
+applies:
+
+| `tool_state` | Evidence |
+| -- | -- |
+| `blocked` | a `gate` that stopped a tool (stage `tool_policy`, `tool`, `permission` or `consent`) for a reason other than permission; `blocked_reasons` lists the codes (`missing_scopes`, `unavailable`, `offline`, …) |
+| `permission_unanswered` | an `approval` span with `approval.result` `expired`, or a tool gate with `consent_expired`, `consent_timeout`, `consent_unanswered` or `approval_expired` |
+| `permission_denied` | `approval.result` `denied`, or a tool gate with `consent_denied` or `approval_denied` |
+| `executor_error` | a `tool` span in `error` (the call ran and failed), or the ManitOS lifecycle flag `tool_error` when no tool span worked |
+| `ran` | tool spans, none in error |
+| `none` | no tool span, no tool gate |
+
+`permission` is `unanswered`, `denied`, `granted` or `none`, and `tool_calls` counts the calls that
+ran (`ok`, `error`). Only names and codes: no arguments, no results.
+
+A sender that asks for permission and gets no answer should say so (`approval.result: expired` or
+the reason code `consent_timeout`): with only `consent_denied` the Observer cannot tell a user who
+said no from one who never answered.
+
 ## Declaring an abstention
 
 A model that answers "I could not find that" and finishes with `stop` is, by rule 5, an
@@ -135,11 +157,14 @@ keys (with `observer.span.type`) to merge into a span's attributes.
 
 ## Where it shows
 
-- **Dashboard:** a "why" panel on the trace page (outcome, source, reason, the gate that stopped
-  the turn), an outcome chip in the trace list, and "How turns ended" on Overview for the selected
+- **Dashboard:** a "why" panel on the trace page (outcome, source, reason, the tool state, the gate
+  that stopped the turn), an outcome chip and a tool-state chip (blocked, permission unanswered or
+  denied, tool failed) in the trace list, and "How turns ended" on Overview for the selected
   project.
-- **`GET /v1/agent/turns?project_id=…&hours=…[&outcome=…]`**: each turn's outcome, source,
-  reason, gates and retrieved passage count, plus the counts per outcome.
+- **`GET /v1/agent/turns?project_id=…&hours=…[&outcome=…][&tool_state=…]`**: each turn's outcome,
+  source, reason, gates, retrieved passage count and tool fields, plus the counts per outcome
+  (`counts`) and per tool state (`tool_state_counts`).
+- **`GET /v1/traces/`**: each listed trace carries `outcome`, `tool_state` and `permission`.
 - **`GET /v1/traces/{id}/diagnostics`**: the same fields for one trace, next to the repeated-call
   warning.
 - **`GET /v1/governance/turns/{id}`**: retrieval, gate, verification, replan and close steps in

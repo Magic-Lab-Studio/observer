@@ -41,3 +41,19 @@ test('outcome shares come from an Explore query grouped by outcome', () => {
   assert.equal(shares[0].share, 0.6);
   assert.deepEqual(outcomeShares([]), []);
 });
+
+test('F-1: the why panel tells a blocked tool, an unanswered permission and a failing tool apart', () => {
+  const blocked = whyLines({ outcome: 'answered', tool_state: 'blocked', permission: 'none',
+    blocked_reasons: ['missing_scopes'], tool_calls: { ok: 0, error: 0 } });
+  const unanswered = whyLines({ outcome: 'answered', tool_state: 'permission_unanswered', permission: 'unanswered',
+    blocked_reasons: [], tool_calls: { ok: 0, error: 0 } });
+  const failing = whyLines({ outcome: 'answered', tool_state: 'executor_error', permission: 'granted',
+    blocked_reasons: [], tool_calls: { ok: 0, error: 1 } });
+  const tool = (lines) => lines.find((l) => l.key === 'tool');
+  assert.deepEqual([tool(blocked).label, tool(blocked).detail, tool(blocked).tone],
+    ['Herramienta bloqueada', 'missing_scopes', 'warn']);
+  assert.deepEqual([tool(unanswered).label, tool(unanswered).tone], ['Permiso sin respuesta', 'warn']);
+  assert.deepEqual([tool(failing).label, tool(failing).detail, tool(failing).tone],
+    ['Falló la herramienta', 'ok 0 · error 1 · permission granted', 'bad']);
+  assert.equal(tool(whyLines({ outcome: 'answered', tool_state: 'none' })), undefined);
+});

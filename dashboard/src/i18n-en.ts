@@ -420,6 +420,11 @@ export const EN: Record<string, string> = {
   'Razón': 'Reason',
   'Compuerta que detuvo el turno': 'Gate that stopped the turn',
   'Se abstuvo con evidencia': 'Abstained with evidence (passages)',
+  'Herramienta bloqueada': 'Tool blocked',
+  'Permiso sin respuesta': 'Permission unanswered',
+  'Permiso denegado': 'Permission denied',
+  'Falló la herramienta': 'Tool failed',
+  'Herramienta ejecutada': 'Tool ran',
   // Agent outcomes (observer.agent.v1)
   'Respondido (0/1)': 'Answered (0/1)',
   'Resultado degradado (0/1)': 'Degraded outcome (0/1)',

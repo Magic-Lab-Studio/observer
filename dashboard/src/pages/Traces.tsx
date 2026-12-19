@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useFilters } from '../context';
 import type { Trace } from '../types';
-import OutcomeChip from '../components/OutcomeChip';
+import OutcomeChip, { ToolStateChip } from '../components/OutcomeChip';
 import { Chip, EmptyState, ErrorState, Icon, Segmented, Skeleton, StatusDot } from '../components/ui';
 import { fmtInt, fmtMs, shortId, stageLabel, stageTimings, timeAgo, traceDurationMs } from '../helpers/format';
 import { listFilters, versionSummary, withListFilters } from '../helpers/correlation';
@@ -156,6 +156,7 @@ function Traces() {
                     <td className="px-3 py-2.5">
                       <Link to={`/traces/${t.id}`} className="font-medium text-ink hover:text-accent">{t.name}</Link>
                       <OutcomeChip outcome={t.outcome} />
+                      <ToolStateChip state={t.tool_state} />
                       <div className="font-mono text-[11px] text-faint">
                         {shortId(t.turn_id, 12)}
                         {ver && <span title={versionTitle}> · {ver}</span>}

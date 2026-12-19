@@ -43,7 +43,7 @@ from app.limits import (
     bounded_json,
 )
 from app.loop_detection import min_repeats, repeated_calls
-from app.metrics_core import load_signals_for
+from app.metrics_core import TurnSignals, load_signals_for
 from app.models.evaluation import Evaluation
 from app.models.runs import RunResult
 from app.models.trace import Span, Trace, TraceCorrelation
@@ -176,6 +176,9 @@ class TraceResponse(BaseModel):
     created_at: datetime
     # how the turn ended (observer.agent.v1); filled in trace listings
     outcome: str | None = None
+    # what happened to its tools and their permission (``app.tool_state``); filled in listings
+    tool_state: str | None = None
+    permission: str | None = None
     # step 16: the ids other systems know this trace by (job_id, run_id, conversation_id) and the
     # version that produced it (vcs.commit, vcs.branch, service.version, observer.build)
     correlation: dict[str, list[str]] = Field(default_factory=dict)
@@ -568,6 +571,17 @@ def _with_correlations(
     return response.model_copy(update={"correlation": correlation, "version": version})
 
 
+def _turn_fields(signals: TurnSignals | None) -> dict[str, str | None]:
+    """The per-turn fields a listing shows: outcome, tool state and permission."""
+    if signals is None:
+        return {"outcome": None, "tool_state": None, "permission": None}
+    return {
+        "outcome": signals.outcome,
+        "tool_state": signals.tool_state,
+        "permission": signals.permission,
+    }
+
+
 @router.get("/", response_model=TraceListResponse)
 async def list_traces(
     session_id: str | None = Query(None),
@@ -628,11 +642,11 @@ async def list_traces(
     result = await session.execute(data_query)
     traces = list(result.scalars().all())
     signals = await load_signals_for(session, [t.id for t in traces])
-    outcomes = {s.trace_id: s.outcome for s in signals}
+    outcomes = {s.trace_id: s for s in signals}
     tagged = await correlations_for(session, [str(t.id) for t in traces])
     listed = [
         _with_correlations(TraceResponse.model_validate(t), tagged.get(str(t.id))).model_copy(
-            update={"outcome": outcomes.get(str(t.id))}
+            update=_turn_fields(outcomes.get(str(t.id)))
         )
         for t in traces
     ]

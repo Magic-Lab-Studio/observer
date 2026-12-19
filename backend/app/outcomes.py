@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from app.agent_contract import CLOSE_KINDS, OUTCOMES, UNKNOWN
+from app.tool_state import tool_state_fields
 
 if TYPE_CHECKING:
     from app.metrics_core import TurnSignals
@@ -82,4 +83,5 @@ def turn_outcome(s: TurnSignals) -> dict[str, Any]:
         "retrieval_passages": s.retrieval_passages,
         "gates": [{k: v for k, v in g.items() if k != "order"} for g in s.gates],
         "task": s.task,
+        **tool_state_fields(s),
     }
