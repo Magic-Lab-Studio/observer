@@ -17,10 +17,12 @@ from app.critical_path import gate_funnel
 from app.db import DbSession
 from app.metrics_core import ROW_LIMIT, load_turn_signals
 from app.outcomes import turn_outcome
+from app.tool_state import TOOL_STATES
 
 router = APIRouter()
 
 _OUTCOME_FILTER = "^(" + "|".join((*agent_contract.OUTCOMES, agent_contract.UNKNOWN)) + ")$"
+_TOOL_STATE_FILTER = "^(" + "|".join(TOOL_STATES) + ")$"
 
 
 @router.get("/contract")
@@ -72,6 +74,7 @@ async def list_turns(
     project_id: str = Query(..., min_length=1, max_length=128),
     hours: float = Query(24, gt=0, le=24 * 90),
     outcome: str | None = Query(None, pattern=_OUTCOME_FILTER),
+    tool_state: str | None = Query(None, pattern=_TOOL_STATE_FILTER),
     environment: str | None = Query(None, max_length=64),
     limit: int = Query(100, ge=1, le=1000),
     session=DbSession,
@@ -81,9 +84,16 @@ async def list_turns(
         session, project_id=project_id, since=since, environment=environment
     )
     counts: dict[str, int] = {}
+    tool_counts: dict[str, int] = {}
     for s in turns:
         counts[s.outcome] = counts.get(s.outcome, 0) + 1
-    picked = [s for s in turns if outcome is None or s.outcome == outcome]
+        tool_counts[s.tool_state] = tool_counts.get(s.tool_state, 0) + 1
+    picked = [
+        s
+        for s in turns
+        if (outcome is None or s.outcome == outcome)
+        and (tool_state is None or s.tool_state == tool_state)
+    ]
     return {
         "project_id": project_id,
         "hours": hours,
@@ -91,6 +101,7 @@ async def list_turns(
         # the newest ROW_LIMIT turns of the window were read; counts cover only those
         "truncated": len(turns) >= ROW_LIMIT,
         "counts": counts,
+        "tool_state_counts": tool_counts,
         "items": [
             {
                 "trace_id": s.trace_id,

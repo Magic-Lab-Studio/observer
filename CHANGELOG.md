@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### A turn tells a blocked tool, an unanswered permission and a failing tool apart
+
+- Added: each turn has a `tool_state` (`blocked`, `permission_unanswered`, `permission_denied`,
+  `executor_error`, `ran`, `none`), a `permission` (`unanswered`, `denied`, `granted`, `none`),
+  `blocked_reasons` and `tool_calls`, derived on read from its tool, gate and approval spans
+  (`app.tool_state`; no migration). In `/v1/traces/{id}/diagnostics`, `/v1/agent/turns` (with a
+  `tool_state` filter and `tool_state_counts`) and the trace listing.
+- Dashboard: the why panel has a tool line, and the trace list a chip for a blocked tool, an
+  unanswered or denied permission and a failing tool.
+
 ### A sender can say what never reached the Observer
 
 - Added: `POST /v1/ingest/sender-report` takes a sender's counters since it started (the SDK's

@@ -33,10 +33,42 @@ export function outcomeTone(outcome: string | null | undefined): Tone {
   return 'neutral';
 }
 
+// What happened to the turn's tools (backend app.tool_state): a blocked tool, a permission nobody
+// answered and a tool that failed need different fixes, so each has its own label.
+export const TOOL_STATE_LABEL: Record<string, string> = {
+  blocked: 'Herramienta bloqueada',
+  permission_unanswered: 'Permiso sin respuesta',
+  permission_denied: 'Permiso denegado',
+  executor_error: 'Falló la herramienta',
+  ran: 'Herramienta ejecutada',
+};
+
+export function toolStateTone(state: string | null | undefined): Tone {
+  if (state === 'ran') return 'good';
+  if (state === 'executor_error') return 'bad';
+  if (state === 'blocked' || state === 'permission_unanswered' || state === 'permission_denied') return 'warn';
+  return 'neutral';
+}
+
 export interface GateInfo { name: string; stage: string; status: string; reason_codes: string[] }
 export interface OutcomeInfo {
   outcome?: string; outcome_source?: string; outcome_reason?: string;
   abstained_with_evidence?: boolean; retrieval_passages?: number; gates?: GateInfo[];
+  tool_state?: string; permission?: string; blocked_reasons?: string[];
+  tool_calls?: { ok: number; error: number };
+}
+
+/** The tool line of the why panel, or null when the turn used no tool. */
+export function toolLine(info: OutcomeInfo | null | undefined): WhyLine | null {
+  const state = info?.tool_state;
+  if (!state || !TOOL_STATE_LABEL[state]) return null;
+  const parts: string[] = [...(info?.blocked_reasons ?? [])];
+  const calls = info?.tool_calls;
+  if (calls && (calls.ok || calls.error)) parts.push(`ok ${calls.ok} · error ${calls.error}`);
+  // The detail is codes, shown as they are in any language (like the gate's reason codes).
+  const permission = info?.permission;
+  if (permission && permission !== 'none' && !state.startsWith('permission_')) parts.push(`permission ${permission}`);
+  return { key: 'tool', label: TOOL_STATE_LABEL[state], detail: parts.join(' · '), tone: toolStateTone(state) };
 }
 
 export interface WhyLine { key: string; label: string; detail: string; tone: Tone }
@@ -51,6 +83,8 @@ export function whyLines(info: OutcomeInfo | null | undefined): WhyLine[] {
     tone: outcomeTone(info.outcome),
   }];
   if (info.outcome_reason) lines.push({ key: 'reason', label: 'Razón', detail: info.outcome_reason, tone: 'neutral' });
+  const tool = toolLine(info);
+  if (tool) lines.push(tool);
   for (const g of info.gates ?? []) {
     if (g.status !== 'stop') continue;
     lines.push({
