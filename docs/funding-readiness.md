@@ -27,3 +27,11 @@ Keep Observer local-first. Do not introduce mandatory usage telemetry for fundin
 - Python package: magic-lab-observer; download counts not verified.
 - TypeScript: README explicitly warns against installing the outdated npm 0.1.1 package; source build is the supported route. Recover publishing access or establish a reviewed migration before claiming current npm distribution.
 - FLOSS/fund FAQ excludes projects with minimal usage; eligibility is not demonstrated. USD 25,000 remains a proposed inactive plan, not an approved request.
+
+## Staged research-to-sustainability roadmap
+
+Phase A: Alphabell (provisional). Verify active call, funder legitimacy, applicant eligibility and award terms before grant-specific engineering. Proposed research: closed-loop reliability optimization for agentic AI. Compare fixed baseline, diagnosis-only and AI-assisted correction on held-out reproducible tasks; isolate evaluation from optimization, use repeated seeded runs, report uncertainty, failures, latency and cost. Corrections are sandboxed, bounded and human-approved before deployment, with rollback. Publish code, datasets where permitted, and reproducible results including negative findings. Proposed USD 10,000 / 12 weeks, not approved or submitted.
+
+Phase B: FLOSS/fund (reserve). Reuse research artifacts as onboarding examples, recruit voluntary external pilots, record consented adoption evidence and package metrics, resolve SDK publishing, validate funding manifest in CI, and revisit eligibility only when meaningful usage is demonstrated. Proposed USD 25,000 remains inactive. No mandatory telemetry or claims of adoption from downloads alone.
+
+Acceptance gates: verified call; preregistered protocol; reproducible baseline; independent evaluation; reviewed safety and cost limits; public artifacts; external adoption evidence; validated manifest and applicant details. No grant submission or merge without review.
