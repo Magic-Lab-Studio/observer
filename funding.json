@@ -1,0 +1,60 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.1.0",
+  "entity": {
+    "type": "group",
+    "role": "maintainer",
+    "name": "Magic Lab Studio",
+    "email": "hello@magiclabstudio.com",
+    "description": "Maintainers of Observer, an open source observability and evaluation platform.",
+    "webpageUrl": {
+      "url": "https://github.com/Magic-Lab-Studio"
+    }
+  },
+  "projects": [
+    {
+      "guid": "observer",
+      "name": "Observer",
+      "description": "Local-first, self-hosted observability and evaluation for LLM and agentic systems, with tracing, operational diagnostics and evaluation.",
+      "webpageUrl": {
+        "url": "https://github.com/Magic-Lab-Studio/observer"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/Magic-Lab-Studio/observer"
+      },
+      "licenses": [
+        "spdx:Apache-2.0"
+      ],
+      "tags": [
+        "developer-tools",
+        "observability",
+        "artificial-intelligence",
+        "evaluation",
+        "self-hosted"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "contact",
+        "type": "other",
+        "description": "Contact maintainers to discuss funding arrangements. Payment channel subject to verification."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "sustainability",
+        "status": "inactive",
+        "name": "Proposed sustainability grant",
+        "description": "Draft proposal for maintenance, regression testing, documentation and interoperability. Amount and recipient arrangements require maintainer approval.",
+        "amount": 25000,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "contact"
+        ]
+      }
+    ]
+  }
+}
