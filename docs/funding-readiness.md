@@ -19,3 +19,11 @@ Maintenance and dependency updates; reproducible regression and evaluation suite
 ## Privacy
 
 Keep Observer local-first. Do not introduce mandatory usage telemetry for funding evidence. Obtain consent before naming external adopters.
+
+## Audit: 2026-12-21
+
+- Official schema: https://fundingjson.org/schema/v1.1.0.json. Manifest version corrected; automated validation still required.
+- Public GitHub index (not live): 4 stars, 0 forks. These are not adoption evidence.
+- Python package: magic-lab-observer; download counts not verified.
+- TypeScript: README explicitly warns against installing the outdated npm 0.1.1 package; source build is the supported route. Recover publishing access or establish a reviewed migration before claiming current npm distribution.
+- FLOSS/fund FAQ excludes projects with minimal usage; eligibility is not demonstrated. USD 25,000 remains a proposed inactive plan, not an approved request.
